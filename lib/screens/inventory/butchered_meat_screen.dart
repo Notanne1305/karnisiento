@@ -7,7 +7,6 @@ import 'package:karnisiento/models/supplier.dart';
 import 'package:karnisiento/services/cloudinary_service.dart';
 import 'package:karnisiento/services/inventory_service.dart';
 import 'package:karnisiento/utils/app_colors.dart';
-import 'package:karnisiento/utils/default_parts.dart';
 import 'package:karnisiento/widgets/app_bar.dart';
 import 'package:karnisiento/widgets/expected_sales_card.dart';
 import 'package:karnisiento/widgets/add_product_dialog.dart';
@@ -53,16 +52,7 @@ class _ButcheredMeatScreenState extends State<ButcheredMeatScreen> {
     _supplierId = widget.initialSupplierId;
     final service = context.read<InventoryService>();
     _productsStream = service.watchActiveProducts();
-    _loadDefaultParts(service);
     _suppliersStream = service.watchSuppliers();
-  }
-
-  Future<void> _loadDefaultParts(InventoryService service) async {
-    try {
-      await service.ensureDefaultParts();
-    } catch (error) {
-      if (mounted) _showMessage('Could not load default parts: $error');
-    }
   }
 
   @override
@@ -659,7 +649,7 @@ class _ButcheredMeatScreenState extends State<ButcheredMeatScreen> {
                                       children: [
                                         const Expanded(
                                           child: Text(
-                                            'Populate default parts',
+                                            'Populate parts',
                                             style: TextStyle(
                                               fontWeight: FontWeight.w700,
                                             ),
@@ -668,14 +658,7 @@ class _ButcheredMeatScreenState extends State<ButcheredMeatScreen> {
                                         TextButton(
                                           onPressed: () => setState(
                                             () => _selectedProductIds.addAll(
-                                              products
-                                                  .where(
-                                                    (p) =>
-                                                        DefaultParts.isDefaultName(
-                                                          p.name,
-                                                        ),
-                                                  )
-                                                  .map((p) => p.id),
+                                              products.map((p) => p.id),
                                             ),
                                           ),
                                           child: const Text('Select All'),
@@ -687,12 +670,6 @@ class _ButcheredMeatScreenState extends State<ButcheredMeatScreen> {
                                       runSpacing: 8,
                                       children: [
                                         for (final product in products)
-                                          if (DefaultParts.isDefaultName(
-                                                product.name,
-                                              ) ||
-                                              _selectedProductIds.contains(
-                                                product.id,
-                                              ))
                                             ChoiceChip(
                                               showCheckmark: false,
                                               avatar: ProductPhoto(

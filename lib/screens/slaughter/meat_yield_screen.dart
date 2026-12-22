@@ -5,7 +5,6 @@ import 'package:karnisiento/services/inventory_service.dart';
 import 'package:karnisiento/services/live_pig_draft_provider.dart';
 import 'package:karnisiento/utils/app_colors.dart';
 import 'package:karnisiento/utils/app_routes.dart';
-import 'package:karnisiento/utils/default_parts.dart';
 import 'package:karnisiento/widgets/add_product_dialog.dart';
 import 'package:karnisiento/widgets/app_bar.dart';
 import 'package:karnisiento/widgets/ui_widgets.dart';
@@ -24,8 +23,6 @@ class _MeatYieldScreenState extends State<MeatYieldScreen> {
   final Map<String, String> _yieldErrors = {};
   late final Stream<List<Product>> _productsStream;
   String? _yieldSummaryError;
-  String? _defaultsError;
-  bool _loadingDefaults = true;
   List<Product> _loadedProducts = const [];
   List<Product> _catalogProducts = const [];
 
@@ -35,7 +32,6 @@ class _MeatYieldScreenState extends State<MeatYieldScreen> {
     final service = context.read<InventoryService>();
     final draft = context.read<LivePigDraftProvider>();
     _productsStream = service.watchActiveProducts();
-    _ensureDefaults(service);
     draft.setCurrentStep(3);
     final purchaseCostCentavos =
         LivePigDraftProvider.parseCentavos(draft.purchaseCostInput) ?? 0;
@@ -50,23 +46,6 @@ class _MeatYieldScreenState extends State<MeatYieldScreen> {
     }
     for (final entry in draft.yieldInputs.entries) {
       _yieldControllers[entry.key] = TextEditingController(text: entry.value);
-    }
-  }
-
-  Future<void> _ensureDefaults(InventoryService service) async {
-    try {
-      await service.ensureDefaultParts();
-      if (!mounted) return;
-      setState(() {
-        _loadingDefaults = false;
-        _defaultsError = null;
-      });
-    } catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _loadingDefaults = false;
-        _defaultsError = error.toString();
-      });
     }
   }
 
@@ -86,12 +65,6 @@ class _MeatYieldScreenState extends State<MeatYieldScreen> {
     () => TextEditingController(text: draft.yieldInputs[product.id] ?? ''),
   );
 
-  List<Product> _defaultParts(List<Product> products) {
-    return products
-        .where((product) => DefaultParts.isDefaultName(product.name))
-        .toList();
-  }
-
   void _toggleDefaultPart(
     Product product,
     bool selected,
@@ -108,13 +81,11 @@ class _MeatYieldScreenState extends State<MeatYieldScreen> {
     setState(() {});
   }
 
-  void _selectAllDefaultParts(
+  void _selectAllParts(
     List<Product> products,
     LivePigDraftProvider draft,
   ) {
-    draft.populateDefaultYieldParts(
-      _defaultParts(products).map((product) => product.id),
-    );
+    draft.populateDefaultYieldParts(products.map((product) => product.id));
     setState(() {});
   }
 
@@ -243,30 +214,18 @@ class _MeatYieldScreenState extends State<MeatYieldScreen> {
                 return Center(
                   child: Padding(
                     padding: const EdgeInsets.all(20),
-                    child: _loadingDefaults
-                        ? const CircularProgressIndicator()
-                        : Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(_defaultsError == null
-                                  ? 'No active parts available.'
-                                  : 'Could not load default parts: $_defaultsError'),
-                              TextButton(
-                                onPressed: () {
-                                  setState(() => _loadingDefaults = true);
-                                  _ensureDefaults(context.read<InventoryService>());
-                                },
-                                child: const Text('Retry'),
-                              ),
-                            ],
-                          ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text('No active products available.'),
+                      ],
+                    ),
                   ),
                 );
               }
               final selectedProducts = products
                   .where((product) => draft.yieldInputs.containsKey(product.id))
                   .toList();
-              final defaultParts = _defaultParts(products);
               _loadedProducts = selectedProducts;
               final totalYield = products.fold<double>(
                 0,
@@ -302,13 +261,13 @@ class _MeatYieldScreenState extends State<MeatYieldScreen> {
                             children: [
                               const Expanded(
                                 child: Text(
-                                  'Populate default parts',
+                                  'Populate parts',
                                   style: TextStyle(fontWeight: FontWeight.w700),
                                 ),
                               ),
                               TextButton(
                                 onPressed: () =>
-                                    _selectAllDefaultParts(products, draft),
+                                    _selectAllParts(products, draft),
                                 child: const Text('Select All'),
                               ),
                             ],
@@ -316,7 +275,7 @@ class _MeatYieldScreenState extends State<MeatYieldScreen> {
                           Wrap(
                             spacing: 8,
                             runSpacing: 4,
-                            children: defaultParts.map((product) {
+                            children: products.map((product) {
                               final selected = draft.yieldInputs.containsKey(
                                 product.id,
                               );
