@@ -47,8 +47,9 @@ class _DebtReminderState extends State<DebtReminder>
   void _check() {
     if (!mounted ||
         _showing ||
-        WidgetsBinding.instance.lifecycleState == AppLifecycleState.paused)
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.paused) {
       return;
+    }
     final context = appNavigatorKey.currentContext;
     if (context == null) return;
     final due = _sales.where((doc) {

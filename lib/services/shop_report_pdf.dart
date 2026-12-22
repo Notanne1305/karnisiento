@@ -81,55 +81,66 @@ class ShopReportPdf {
           ),
           pw.Text(kind.title, style: const pw.TextStyle(fontSize: 14)),
           pw.SizedBox(height: 8),
-          pw.Text('Period: ${periodLabel(report.range)}'),
+          if (kind == ShopReportKind.sales)
+            pw.Text('Period: ${periodLabel(report.range)}'),
           pw.Text('Generated: ${date.format(report.generatedAt)}'),
           if (report.fromCache)
             pw.Text('Some data was loaded from the local cache.'),
           if (kind == ShopReportKind.sales) ...[
-          heading('Sales summary'),
-          table(
-            ['Metric', 'Amount'],
-            [
-              ['Sales revenue', money(report.revenue)],
-              ['Collections in period', money(report.collections)],
-              ['Transactions', '${report.sales.length}'],
-              ['Average sale', money(report.sales.isEmpty ? 0 :
-                  (report.revenue / report.sales.length).round())],
-            ],
-          ),
-          heading('Sales in period'),
-          table(
-            ['Date', 'Customer', 'Total', 'Current balance'],
-            [
-              for (final sale in report.sales)
+            heading('Sales summary'),
+            table(
+              ['Metric', 'Amount'],
+              [
+                ['Sales revenue', money(report.revenue)],
+                ['Collections in period', money(report.collections)],
+                ['Transactions', '${report.sales.length}'],
                 [
-                  date.format(sale.date),
-                  sale.customer,
-                  money(sale.total),
-                  money(sale.balance),
+                  'Average sale',
+                  money(
+                    report.sales.isEmpty
+                        ? 0
+                        : (report.revenue / report.sales.length).round(),
+                  ),
                 ],
-            ],
-          ),
+              ],
+            ),
+            heading('Sales in period'),
+            table(
+              ['Date', 'Customer', 'Total', 'Current balance'],
+              [
+                for (final sale in report.sales)
+                  [
+                    date.format(sale.date),
+                    sale.customer,
+                    money(sale.total),
+                    money(sale.balance),
+                  ],
+              ],
+            ),
           ],
           if (kind == ShopReportKind.inventory) ...[
-          heading('Current inventory'),
-          table(
-            ['Product', 'Available quantity'],
-            [
-              for (final item in report.stock)
-                [item.name, '${item.quantity.toStringAsFixed(2)} ${item.unit}'],
-            ],
-          ),
+            heading('Current inventory'),
+            table(
+              ['Product', 'Available quantity'],
+              [
+                for (final item in report.stock)
+                  [
+                    item.name,
+                    '${item.quantity.toStringAsFixed(2)} ${item.unit}',
+                  ],
+              ],
+            ),
           ],
           if (kind == ShopReportKind.balances) ...[
-          heading('Current outstanding balances'),
-          pw.Text('Total outstanding: ${money(report.outstanding)}'),
-          table(
-            ['Customer', 'Balance'],
-            [
-              for (final debt in report.debts) [debt.name, money(debt.balance)],
-            ],
-          ),
+            heading('Current outstanding balances'),
+            pw.Text('Total outstanding: ${money(report.outstanding)}'),
+            table(
+              ['Customer', 'Balance'],
+              [
+                for (final debt in report.debts)
+                  [debt.name, money(debt.balance)],
+              ],
+            ),
           ],
         ],
       ),

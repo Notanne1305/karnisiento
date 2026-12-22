@@ -32,6 +32,7 @@ class RecentTransactionItem {
     required this.totalCentavos,
     required this.balanceCentavos,
     required this.status,
+    this.customerPhotoUrl,
   });
 
   final String id;
@@ -39,6 +40,7 @@ class RecentTransactionItem {
   final String customerName;
   final int totalCentavos;
   final int balanceCentavos;
+  final String? customerPhotoUrl;
 
   /// One of `paid`, `partial`, `overdue`, or `voided`.
   final String status;

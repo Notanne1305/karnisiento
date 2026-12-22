@@ -171,7 +171,7 @@ class _FakeInventoryService implements InventoryService {
     required int costCentavos,
     required String sellUnit,
     double? avgKgPerPiece,
-    double lowStockKg = 5,
+    double? lowStockKg,
     String? photoUrl,
     String? photoPublicId,
   }) async {

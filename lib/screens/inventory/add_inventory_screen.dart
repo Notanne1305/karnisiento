@@ -51,7 +51,7 @@ class AddInventoryScreen extends StatelessWidget {
             const SizedBox(height: AppSpacing.page),
             StockSourceCard(
               assetPath: 'assets/live_pig.png',
-              fallbackIcon: Icons.pets_rounded,
+              fallbackIcon: Icons.kitchen_rounded,
               title: 'Live Pig (Own Slaughter)',
               subtitle: 'Record live-pig purchase, slaughter expenses, meat-cut yields, and prices.',
               onTap: () => Navigator.pushNamed(context, AppRoutes.livePig),

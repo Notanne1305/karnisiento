@@ -5,6 +5,7 @@ import 'package:karnisiento/models/inventory_batch.dart';
 import 'package:karnisiento/models/product.dart';
 import 'package:karnisiento/screens/inventory/inventory_item_details_screen.dart';
 import 'package:karnisiento/services/inventory_service.dart';
+import 'package:karnisiento/services/inventory_stock_provider.dart';
 import 'package:karnisiento/utils/app_colors.dart';
 import 'package:karnisiento/widgets/app_bar.dart';
 import 'package:karnisiento/widgets/batch_photo_thumbnail.dart';
@@ -116,23 +117,25 @@ class _InventoryBatchDetailsScreenState
     List<InventoryBatch> allBatches,
     Map<String, Product> products,
   ) {
-    final matching =
-        allBatches
-            .where(
-              (batch) =>
-                  (batch.batchId ?? batch.referenceId ?? batch.id) ==
-                      widget.batchId &&
-                  batch.remainingQuantity > 0 &&
-                  products.containsKey(batch.productId),
-            )
-            .toList()
-          ..sort((a, b) {
-            final productComparison = products[a.productId]!.name.compareTo(
-              products[b.productId]!.name,
-            );
-            if (productComparison != 0) return productComparison;
-            return _stockDate(a).compareTo(_stockDate(b));
-          });
+    final group = allBatches
+        .where(
+          (batch) =>
+              (batch.batchId ?? batch.referenceId ?? batch.id) ==
+                  widget.batchId &&
+              products.containsKey(batch.productId),
+        )
+        .toList();
+    final active = group
+        .where((batch) => batch.remainingQuantity > 0)
+        .toList();
+    final matching = active.isNotEmpty ? active : group;
+    matching.sort((a, b) {
+      final productComparison = products[a.productId]!.name.compareTo(
+        products[b.productId]!.name,
+      );
+      if (productComparison != 0) return productComparison;
+      return _stockDate(a).compareTo(_stockDate(b));
+    });
     return matching;
   }
 
@@ -201,6 +204,7 @@ class _InventoryBatchDetailsScreenState
         : (widget.batches.isNotEmpty ? widget.batches.first : null);
     final photoUrl = headerBatch?.photoUrl ?? registrationPhotoUrl;
     final oldestStockDate = _resolveOldestStockDate(batches);
+    final depleted = isDepletedBatch(batches);
     return Scaffold(
       appBar: KarniAppBar(title: 'Batch ${widget.batchId}'),
       body: SafeArea(
@@ -235,6 +239,14 @@ class _InventoryBatchDetailsScreenState
                                   color: AppColors.textMuted,
                                 ),
                               ),
+                              if (depleted)
+                                const Padding(
+                                  padding: EdgeInsets.only(top: 8),
+                                  child: StatusPill(
+                                    'Depleted',
+                                    status: StatusKind.neutral,
+                                  ),
+                                ),
                               if (photoLoadFailed &&
                                   (photoUrl == null || photoUrl.isEmpty))
                                 const Padding(

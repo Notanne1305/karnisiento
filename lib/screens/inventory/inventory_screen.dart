@@ -1,58 +1,86 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import 'package:karnisiento/models/inventory_batch.dart';
 import 'package:karnisiento/models/live_pig_registration.dart';
-import 'package:karnisiento/models/product.dart';
 import 'package:karnisiento/screens/inventory/inventory_batch_details_screen.dart';
+import 'package:karnisiento/screens/inventory/product_stock_details_screen.dart';
 import 'package:karnisiento/services/inventory_service.dart';
+import 'package:karnisiento/services/inventory_stock_provider.dart';
 import 'package:karnisiento/utils/app_colors.dart';
 import 'package:karnisiento/utils/app_routes.dart';
 import 'package:karnisiento/utils/app_theme.dart';
 import 'package:karnisiento/widgets/app_bar.dart';
+import 'package:karnisiento/widgets/inventory_view_cards.dart';
 import 'package:karnisiento/widgets/ui_widgets.dart';
-import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
-class InventoryScreen extends StatefulWidget {
+class InventoryScreen extends StatelessWidget {
   const InventoryScreen({
     super.key,
     this.embedded = false,
     this.initialFilter,
     this.filterVersion = 0,
+    this.arguments,
   });
-
   final bool embedded;
   final String? initialFilter;
   final int filterVersion;
+  final InventoryArguments? arguments;
 
   @override
-  State<InventoryScreen> createState() => _InventoryScreenState();
+  Widget build(BuildContext context) => ChangeNotifierProvider(
+    create: (context) =>
+        InventoryStockProvider(context.read<InventoryService>()),
+    child: _InventoryContent(config: this),
+  );
 }
 
-class _InventoryScreenState extends State<InventoryScreen> {
+class _InventoryContent extends StatefulWidget {
+  const _InventoryContent({required this.config});
+  final InventoryScreen config;
+  @override
+  State<_InventoryContent> createState() => _InventoryContentState();
+}
+
+class _InventoryContentState extends State<_InventoryContent> {
+  late InventoryView view;
   late String filter;
   final search = TextEditingController();
-  late final Stream<List<Product>> _productsStream;
-  late final Stream<List<InventoryBatch>> _batchesStream;
-  late final Stream<List<LivePigRegistration>> _pendingRegistrationsStream;
 
   @override
   void initState() {
     super.initState();
-    filter = widget.initialFilter ?? 'All';
-    final service = context.read<InventoryService>();
-    _productsStream = service.watchActiveProducts();
-    _batchesStream = service.watchActiveBatches();
-    _pendingRegistrationsStream = service.watchPendingLivePigRegistrations();
+    _applyArguments();
+    if (view == InventoryView.batches) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) context.read<InventoryStockProvider>().loadBatches();
+      });
+    }
+  }
+
+  void _applyArguments() {
+    final config = widget.config;
+    final requested = config.arguments?.filter ?? config.initialFilter ?? 'All';
+    view =
+        config.arguments?.view ??
+        (requested == 'Pending' ? InventoryView.batches : InventoryView.stock);
+    filter = requested;
   }
 
   @override
-  void didUpdateWidget(covariant InventoryScreen oldWidget) {
+  void didUpdateWidget(covariant _InventoryContent oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.filterVersion != oldWidget.filterVersion &&
-        widget.initialFilter != null) {
-      filter = widget.initialFilter!;
+    if (widget.config.filterVersion != oldWidget.config.filterVersion ||
+        widget.config.arguments != oldWidget.config.arguments) {
+      search.clear();
+      _applyArguments();
+      if (view == InventoryView.batches) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) context.read<InventoryStockProvider>().loadBatches();
+        });
+      }
     }
   }
 
@@ -62,158 +90,279 @@ class _InventoryScreenState extends State<InventoryScreen> {
     super.dispose();
   }
 
-  Widget _buildInventoryContent(List<LivePigRegistration> pending) {
-    if (filter == 'Pending') return _inventoryList(pending, stockContent: null);
-    return StreamBuilder<List<Product>>(
-      stream: _productsStream,
-      builder: (context, productSnapshot) {
-        if (productSnapshot.hasError) {
-          return _inventoryList(
-            pending,
-            stockContent: _InventoryMessage(
-              icon: Icons.error_outline,
-              message: 'Could not load products: ${productSnapshot.error}',
-            ),
-          );
-        }
-        if (!productSnapshot.hasData) {
-          return _inventoryList(
-            pending,
-            stockContent: const Padding(
-              padding: EdgeInsets.all(32),
-              child: Center(child: CircularProgressIndicator()),
-            ),
-          );
-        }
-        return StreamBuilder<List<InventoryBatch>>(
-          stream: _batchesStream,
-          builder: (context, batchSnapshot) {
-            if (batchSnapshot.hasError) {
-              return _inventoryList(
-                pending,
-                stockContent: _InventoryMessage(
-                  icon: Icons.error_outline,
-                  message: 'Could not load stock: ${batchSnapshot.error}',
-                ),
-              );
-            }
-            if (!batchSnapshot.hasData) {
-              return _inventoryList(
-                pending,
-                stockContent: const Padding(
-                  padding: EdgeInsets.all(32),
-                  child: Center(child: CircularProgressIndicator()),
-                ),
-              );
-            }
+  void switchView(InventoryView next) {
+    setState(() {
+      view = next;
+      filter = 'All';
+    });
+    if (next == InventoryView.batches) {
+      context.read<InventoryStockProvider>().loadBatches();
+    }
+  }
 
-            final products = {
-              for (final product in productSnapshot.data!) product.id: product,
-            };
-            final entries =
-                batchSnapshot.data!
-                    .where(
-                      (batch) =>
-                          batch.remainingQuantity > 0 &&
-                          products.containsKey(batch.productId),
-                    )
-                    .where(
-                      (batch) =>
-                          filter == 'All' ||
-                          batch.source.toLowerCase().contains(
-                            filter == 'Supplier' ? 'supplier' : 'slaughter',
-                          ),
-                    )
-                    .toList()
-                  ..sort((a, b) => a.productId.compareTo(b.productId));
-            final query = search.text.trim().toLowerCase();
-            final groups = _groupInventoryBatches(entries, products)
-                .where(
-                  (group) =>
-                      query.isEmpty ||
-                      group.batches.any(
-                        (batch) => products[batch.productId]!.name
-                            .toLowerCase()
-                            .contains(query),
-                      ),
-                )
-                .toList();
-            final stockContent = groups.isEmpty
-                ? const _InventoryMessage(
-                    icon: Icons.inventory_2_outlined,
-                    message: 'No inventory batches match this view.',
-                  )
-                : Column(
-                    children: groups.map((group) {
-                      final firstBatch = group.batches.first;
-                      final product = products[firstBatch.productId];
-                      final batchPhotoUrl = firstBatch.photoUrl;
-                      return _InventoryBatchGroupTile(
-                        group: group,
-                        productPhotoUrl:
-                            batchPhotoUrl != null && batchPhotoUrl.isNotEmpty
-                            ? batchPhotoUrl
-                            : product?.photoUrl,
-                        productName: product?.name,
-                        onTap: () => Navigator.push(
-                          context,
-                          MaterialPageRoute<void>(
-                            builder: (_) => InventoryBatchDetailsScreen(
-                              batchId: group.id,
-                              batches: group.batches,
-                              products: products,
-                              oldestStockDate: group.oldestStockDate,
-                            ),
-                          ),
-                        ),
-                      );
-                    }).toList(),
-                  );
-            return _inventoryList(pending, stockContent: stockContent);
-          },
-        );
-      },
+  Widget stockList(InventoryStockData state) {
+    final query = search.text.trim().toLowerCase();
+    final all = state.items;
+    final items = all.where((item) {
+      if (!item.product.name.toLowerCase().contains(query)) return false;
+      return switch (filter) {
+        'Low stock' => item.status == StockStatus.low,
+        'Out of stock' => item.status == StockStatus.out,
+        'Own Slaughter' => item.lots.any(
+          (lot) => lot.source.toLowerCase().contains('slaughter'),
+        ),
+        'Supplier' => item.lots.any(
+          (lot) => lot.source.toLowerCase().contains('supplier'),
+        ),
+        _ => true,
+      };
+    }).toList();
+    return ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: const EdgeInsets.fromLTRB(14, 0, 14, 88),
+      children: [
+        if (state.isFromCache) const OfflineBanner(),
+        if (all.isEmpty)
+          EmptyState(
+            icon: Icons.inventory_2_outlined,
+            title: 'Add your first stock',
+            actionLabel: 'Add Inventory',
+            onAction: () => _showAddMenu(context),
+          )
+        else if (items.isEmpty)
+          const EmptyState(
+            icon: Icons.search_off,
+            title: 'No matching products',
+            subtitle: 'Try another search or filter.',
+          )
+        else
+          for (final item in items)
+            InventoryStockCard(
+              item: item,
+              suppliers: state.suppliers,
+              onTap: () => Navigator.push<void>(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => ProductStockDetailsScreen(
+                    productId: item.product.id,
+                    stockProvider: context.read<InventoryStockProvider>(),
+                  ),
+                ),
+              ),
+            ),
+      ],
     );
   }
 
-  Widget _inventoryList(
-    List<LivePigRegistration> pending, {
-    required Widget? stockContent,
-  }) {
-    final showPending = filter == 'All' || filter == 'Pending';
+  Widget batchList(InventoryStockProvider provider) {
+    final query = search.text.trim().toLowerCase();
+    final pending = (provider.pending ?? const <LivePigRegistration>[])
+        .where((draft) => draft.batchCode.toLowerCase().contains(query))
+        .toList();
+    final groups = <String, List<InventoryBatch>>{};
+    if (filter != 'Pending') {
+      for (final lot in provider.batches ?? const <InventoryBatch>[]) {
+        final code = lot.batchId ?? lot.referenceId ?? lot.id;
+        groups.putIfAbsent(code, () => []).add(lot);
+      }
+    }
+    for (final lots in groups.values) {
+      lots.sort(compareStockLots);
+    }
+    final entries = groups.entries.where((entry) {
+      final depleted = isDepletedBatch(entry.value);
+      if (filter == 'Depleted') {
+        if (!depleted) return false;
+      } else if (depleted) {
+        return false;
+      }
+      final source = entry.value.first.source.toLowerCase();
+      if (filter == 'Own Slaughter' && !source.contains('slaughter')) {
+        return false;
+      }
+      if (filter == 'Supplier' && !source.contains('supplier')) return false;
+      return entry.key.toLowerCase().contains(query) ||
+          source.contains(query) ||
+          entry.value.any(
+            (lot) => (provider.products[lot.productId]?.name ?? '')
+                .toLowerCase()
+                .contains(query),
+          );
+    }).toList()..sort((a, b) => compareStockLots(a.value.first, b.value.first));
+    final showPending =
+        (filter == 'All' || filter == 'Pending') && pending.isNotEmpty;
     return ListView(
-      padding: const EdgeInsets.fromLTRB(14, 0, 14, 90),
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: const EdgeInsets.fromLTRB(14, 0, 14, 88),
       children: [
+        if (provider.isFromCache) const OfflineBanner(),
         if (showPending) ...[
-          const Padding(
-            padding: EdgeInsets.only(bottom: 8),
-            child: Text(
-              'Pending live pig batches',
-              style: TextStyle(
-                color: AppColors.textMuted,
-                fontWeight: FontWeight.w700,
+          const SectionHeader(title: 'Pending live pig batches'),
+          ...pending.map(_pendingRegistrationTile),
+        ],
+        for (final entry in entries)
+          InventoryBatchCard(
+            code: entry.key,
+            lots: entry.value,
+            products: provider.products,
+            onTap: () => Navigator.push<void>(
+              context,
+              MaterialPageRoute(
+                builder: (_) => InventoryBatchDetailsScreen(
+                  batchId: entry.key,
+                  batches: entry.value,
+                  products: provider.products,
+                  oldestStockDate: stockLotDate(entry.value.first),
+                ),
               ),
             ),
           ),
-          if (pending.isEmpty)
-            const SectionCard(child: Text('No pending live pig batches.'))
-          else
-            ...pending.map(_pendingRegistrationTile),
-        ],
-        if (stockContent != null) ...[
-          const Padding(
-            padding: EdgeInsets.only(top: 8, bottom: 8),
-            child: Text(
-              'Inventory batches',
-              style: TextStyle(
-                color: AppColors.textMuted,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
+        if (!showPending && entries.isEmpty)
+          const EmptyState(
+            icon: Icons.inventory_2_outlined,
+            title: 'No matching batches',
+            subtitle: 'Try another search or filter.',
           ),
-          stockContent,
-        ],
       ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final provider = context.watch<InventoryStockProvider>();
+    final state = provider.state;
+    final stock = view == InventoryView.stock;
+    final filters = stock
+        ? ['All', 'Low stock', 'Out of stock', 'Own Slaughter', 'Supplier']
+        : ['All', 'Pending', 'Own Slaughter', 'Supplier', 'Depleted'];
+    final error = stock
+        ? (state is InventoryStockError ? state.error : null)
+        : provider.batchError ?? provider.error;
+    final loading = stock
+        ? state is InventoryStockLoading
+        : provider.batchesLoading;
+    return Scaffold(
+      appBar: widget.config.embedded
+          ? null
+          : const KarniAppBar(title: 'Inventory'),
+      body: SafeArea(
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
+              child: SegmentedButton<InventoryView>(
+                expandedInsets: EdgeInsets.zero,
+                showSelectedIcon: false,
+                style: ButtonStyle(
+                  backgroundColor: WidgetStateProperty.resolveWith(
+                    (states) => states.contains(WidgetState.selected)
+                        ? AppColors.primary
+                        : AppColors.surface,
+                  ),
+                  foregroundColor: WidgetStateProperty.resolveWith(
+                    (states) => states.contains(WidgetState.selected)
+                        ? AppColors.onPrimary
+                        : AppColors.text,
+                  ),
+                  iconColor: WidgetStateProperty.resolveWith(
+                    (states) => states.contains(WidgetState.selected)
+                        ? AppColors.onPrimary
+                        : AppColors.textMuted,
+                  ),
+                  side: const WidgetStatePropertyAll(
+                    BorderSide(color: AppColors.border),
+                  ),
+                  shape: WidgetStatePropertyAll(
+                    RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
+                    ),
+                  ),
+                  minimumSize: const WidgetStatePropertyAll(Size(0, 48)),
+                  padding: const WidgetStatePropertyAll(
+                    EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  ),
+                  textStyle: const WidgetStatePropertyAll(
+                    TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                segments: const [
+                  ButtonSegment(
+                    value: InventoryView.stock,
+                    icon: Icon(Icons.inventory_2_outlined),
+                    label: Text('Stock'),
+                  ),
+                  ButtonSegment(
+                    value: InventoryView.batches,
+                    icon: Icon(Icons.layers_outlined),
+                    label: Text('Batches'),
+                  ),
+                ],
+                selected: {view},
+                onSelectionChanged: (value) => switchView(value.first),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
+              child: TextField(
+                controller: search,
+                decoration: InputDecoration(
+                  hintText: stock ? 'Search products' : 'Search batches',
+                  prefixIcon: const Icon(Icons.search),
+                ),
+                onChanged: (_) => setState(() {}),
+              ),
+            ),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              child: Row(
+                children: [
+                  for (final name in filters)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: ChoiceChip(
+                        label: Text(name),
+                        selected: filter == name,
+                        selectedColor: AppColors.primary,
+                        labelStyle: TextStyle(
+                          color: filter == name
+                              ? AppColors.onPrimary
+                              : AppColors.text,
+                          fontWeight: FontWeight.w700,
+                        ),
+                        onSelected: (_) => setState(() => filter = name),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: error != null
+                  ? ErrorState(message: '$error', onRetry: provider.refresh)
+                  : loading
+                  ? const SkeletonList()
+                  : RefreshIndicator(
+                      onRefresh: () async {
+                        provider.refresh();
+                      },
+                      child: stock && state is InventoryStockData
+                          ? stockList(state)
+                          : batchList(provider),
+                    ),
+            ),
+          ],
+        ),
+      ),
+      floatingActionButton: AddFab(
+        tooltip: 'Add inventory',
+        heroTag: 'inventory-add-fab',
+        onPressed: () => _showAddMenu(context),
+      ),
+      floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
     );
   }
 
@@ -273,6 +422,10 @@ class _InventoryScreenState extends State<InventoryScreen> {
         child: SectionCard(
           padding: 0,
           child: ListTile(
+            leading: const BatchSourceThumbnail(
+              ownSlaughter: true,
+              size: 48,
+            ),
             title: Text(
               registration.batchCode,
               style: const TextStyle(fontWeight: FontWeight.w700),
@@ -290,78 +443,6 @@ class _InventoryScreenState extends State<InventoryScreen> {
           ),
         ),
       ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: widget.embedded ? null : const KarniAppBar(title: 'Inventory'),
-      body: SafeArea(
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
-              child: TextField(
-                controller: search,
-                decoration: const InputDecoration(
-                  hintText: 'Search products',
-                  prefixIcon: Icon(Icons.search),
-                ),
-                onChanged: (_) => setState(() {}),
-              ),
-            ),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              child: Row(
-                children: ['All', 'Pending', 'Own Slaughter', 'Supplier'].map((
-                  name,
-                ) {
-                  final selected = filter == name;
-                  return Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: ChoiceChip(
-                      label: Text(name),
-                      selected: selected,
-                      selectedColor: AppColors.primary,
-                      labelStyle: TextStyle(
-                        color: selected ? Colors.white : AppColors.text,
-                        fontWeight: FontWeight.w700,
-                      ),
-                      onSelected: (_) => setState(() => filter = name),
-                    ),
-                  );
-                }).toList(),
-              ),
-            ),
-            Expanded(
-              child: StreamBuilder<List<LivePigRegistration>>(
-                stream: _pendingRegistrationsStream,
-                builder: (context, pendingSnapshot) {
-                  if (pendingSnapshot.hasError) {
-                    return _InventoryMessage(
-                      icon: Icons.error_outline,
-                      message:
-                          'Could not load pending batches: ${pendingSnapshot.error}',
-                    );
-                  }
-                  if (!pendingSnapshot.hasData) {
-                    return const Center(child: CircularProgressIndicator());
-                  }
-                  return _buildInventoryContent(pendingSnapshot.data!);
-                },
-              ),
-            ),
-          ],
-        ),
-      ),
-      floatingActionButton: AddFab(
-        tooltip: 'Add inventory',
-        heroTag: 'inventory-add-fab',
-        onPressed: () => _showAddMenu(context),
-      ),
-      floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
     );
   }
 
@@ -408,7 +489,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
               const SizedBox(height: AppSpacing.page),
               StockSourceCard(
                 assetPath: 'assets/live_pig.png',
-                fallbackIcon: Icons.pets_rounded,
+                fallbackIcon: Icons.kitchen_rounded,
                 title: 'Live Pig (Own Slaughter)',
                 subtitle: 'Record live-pig purchase, slaughter expenses, meat-cut yields, and prices.',
                 onTap: () {
@@ -433,151 +514,4 @@ class _InventoryScreenState extends State<InventoryScreen> {
       ),
     );
   }
-}
-
-List<_InventoryBatchGroup> _groupInventoryBatches(
-  List<InventoryBatch> batches,
-  Map<String, Product> products,
-) {
-  final batchesById = <String, List<InventoryBatch>>{};
-  for (final batch in batches) {
-    final batchId = batch.batchId ?? batch.referenceId ?? batch.id;
-    batchesById.putIfAbsent(batchId, () => []).add(batch);
-  }
-
-  final groups =
-      batchesById.entries.map((entry) {
-        final groupBatches = entry.value
-          ..sort((a, b) {
-            final productComparison = products[a.productId]!.name.compareTo(
-              products[b.productId]!.name,
-            );
-            if (productComparison != 0) return productComparison;
-            return _stockDate(a).compareTo(_stockDate(b));
-          });
-        final datedBatches =
-            groupBatches
-                .where(
-                  (batch) =>
-                      batch.createdAt != null || batch.deliveryDate != null,
-                )
-                .toList()
-              ..sort((a, b) => _stockDate(a).compareTo(_stockDate(b)));
-        return _InventoryBatchGroup(
-          id: entry.key,
-          batches: groupBatches,
-          oldestStockDate: datedBatches.isEmpty
-              ? null
-              : _stockDate(datedBatches.first),
-        );
-      }).toList()..sort((a, b) {
-        final dateComparison = _stockDateForGroup(a)
-            .compareTo(_stockDateForGroup(b));
-        return dateComparison != 0 ? dateComparison : a.id.compareTo(b.id);
-      });
-  return groups;
-}
-
-DateTime _stockDate(InventoryBatch batch) =>
-    batch.createdAt ??
-    batch.deliveryDate ??
-    DateTime.fromMillisecondsSinceEpoch(0);
-
-DateTime _stockDateForGroup(_InventoryBatchGroup group) =>
-    group.oldestStockDate ?? DateTime.fromMillisecondsSinceEpoch(0);
-
-class _InventoryBatchGroup {
-  const _InventoryBatchGroup({
-    required this.id,
-    required this.batches,
-    required this.oldestStockDate,
-  });
-
-  final String id;
-  final List<InventoryBatch> batches;
-  final DateTime? oldestStockDate;
-}
-
-class _InventoryBatchGroupTile extends StatelessWidget {
-  const _InventoryBatchGroupTile({
-    required this.group,
-    required this.onTap,
-    this.productPhotoUrl,
-    this.productName,
-  });
-
-  final _InventoryBatchGroup group;
-  final VoidCallback onTap;
-  final String? productPhotoUrl;
-  final String? productName;
-
-  @override
-  Widget build(BuildContext context) {
-    final firstBatch = group.batches.first;
-    final date = group.oldestStockDate;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: SectionCard(
-        onTap: onTap,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                ProductPhoto(
-                  photoUrl: productPhotoUrl,
-                  name: productName ?? '',
-                  size: 44,
-                  radius: 10,
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Batch ${group.id}',
-                        style: const TextStyle(fontWeight: FontWeight.w800),
-                      ),
-                      const SizedBox(height: 3),
-                      Text(
-                        '${firstBatch.source} · '
-                        '${date == null ? 'Date not recorded' : DateFormat('MMM d, yyyy').format(date)}',
-                        style: const TextStyle(
-                          color: AppColors.textMuted,
-                          fontSize: 12,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const Icon(Icons.chevron_right, color: AppColors.textMuted),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _InventoryMessage extends StatelessWidget {
-  const _InventoryMessage({required this.icon, required this.message});
-  final IconData icon;
-  final String message;
-
-  @override
-  Widget build(BuildContext context) => Center(
-    child: Padding(
-      padding: const EdgeInsets.all(24),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 44, color: AppColors.textMuted),
-          const SizedBox(height: 10),
-          Text(message, textAlign: TextAlign.center),
-        ],
-      ),
-    ),
-  );
 }

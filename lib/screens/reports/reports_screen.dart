@@ -39,20 +39,26 @@ class _ReportsScreenState extends State<ReportsScreen> {
     } catch (_) {}
   }
 
-  Future<void> _export(ShopReport report, {required bool print}) async {
+  Future<void> _export(
+    ShopReport report,
+    ShopReportKind kind, {
+    required bool print,
+  }) async {
+    if (_exporting) return;
     setState(() => _exporting = true);
     try {
       if (print) {
         await Printing.layoutPdf(
-          name: 'KarniSiento report',
-          onLayout: (format) => ShopReportPdf.build(report, format: format),
+          name: 'KarniSiento ${kind.title}',
+          onLayout: (format) =>
+              ShopReportPdf.build(report, kind: kind, format: format),
         );
       } else {
-        final bytes = await ShopReportPdf.build(report);
+        final bytes = await ShopReportPdf.build(report, kind: kind);
         await Printing.sharePdf(
           bytes: bytes,
           filename:
-              'KarniSiento-report-${DateFormat('yyyy-MM-dd').format(report.generatedAt)}.pdf',
+              'KarniSiento-${kind.name}-${DateFormat('yyyy-MM-dd').format(report.generatedAt)}.pdf',
         );
       }
     } catch (_) {
@@ -92,53 +98,36 @@ class _ReportsScreenState extends State<ReportsScreen> {
             children: [
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 1080),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          child: Row(
-                            children: [
-                              for (final period in ReportPeriod.values) ...[
-                                ChoiceChip(
-                                  label: Text(switch (period) {
-                                    ReportPeriod.today => 'Today',
-                                    ReportPeriod.week => 'Last 7 days',
-                                    ReportPeriod.month => 'This month',
-                                  }),
-                                  selected: _period == period,
-                                  onSelected: (_) => _changePeriod(period),
-                                ),
-                                const SizedBox(width: 8),
-                              ],
-                            ],
-                          ),
-                        ),
-                      ),
-                      if (report != null)
-                        PopupMenuButton<String>(
-                          tooltip: 'Export report',
-                          enabled: !_exporting,
-                          icon: const Icon(
-                            Icons.ios_share_rounded,
-                            color: AppColors.primary,
-                          ),
-                          onSelected: (value) =>
-                              _export(report, print: value == 'print'),
-                          itemBuilder: (_) => const [
-                            PopupMenuItem(
-                              value: 'pdf',
-                              child: Text('Save / share PDF'),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        for (final period in ReportPeriod.values) ...[
+                          ChoiceChip(
+                            label: Text(switch (period) {
+                              ReportPeriod.today => 'Today',
+                              ReportPeriod.week => 'Last 7 days',
+                              ReportPeriod.month => 'This month',
+                            }),
+                            selected: _period == period,
+                            showCheckmark: false,
+                            backgroundColor: AppColors.surface,
+                            selectedColor: AppColors.primary,
+                            side: const BorderSide(color: AppColors.border),
+                            labelStyle: TextStyle(
+                              color: _period == period
+                                  ? AppColors.onPrimary
+                                  : AppColors.text,
+                              fontWeight: FontWeight.w700,
                             ),
-                            PopupMenuItem(
-                              value: 'print',
-                              child: Text('Print report'),
-                            ),
-                          ],
-                        ),
-                    ],
+                            onSelected: (_) => _changePeriod(period),
+                          ),
+                          const SizedBox(width: 8),
+                        ],
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -161,7 +150,14 @@ class _ReportsScreenState extends State<ReportsScreen> {
                       )
                     : RefreshIndicator(
                         onRefresh: _refresh,
-                        child: ReportDashboard(report: report, period: _period),
+                        child: ReportDashboard(
+                          report: report,
+                          period: _period,
+                          onExport: _exporting
+                              ? null
+                              : (kind, {required print}) =>
+                                    _export(report, kind, print: print),
+                        ),
                       ),
               ),
             ],

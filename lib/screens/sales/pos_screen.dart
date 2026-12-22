@@ -10,9 +10,11 @@ import 'package:karnisiento/widgets/customer_picker.dart';
 import 'package:karnisiento/models/product.dart';
 import 'package:karnisiento/models/transaction.dart' as sales_model;
 import 'package:karnisiento/services/inventory_service.dart';
+import 'package:karnisiento/services/fifo_sale_pricing.dart';
 import 'package:karnisiento/services/sales_service.dart';
 import 'package:karnisiento/utils/app_colors.dart';
 import 'package:karnisiento/utils/app_routes.dart';
+import 'package:karnisiento/utils/stock_fifo.dart';
 import 'package:karnisiento/widgets/app_bar.dart';
 import 'package:karnisiento/widgets/ui_widgets.dart';
 import 'package:provider/provider.dart';
@@ -73,30 +75,12 @@ class _PosScreenState extends State<PosScreen> {
   TextEditingController _quantityController(Product product) =>
       _quantityControllers.putIfAbsent(product.id, TextEditingController.new);
 
-  int _databasePrice(Product product, List<InventoryBatch> batches) {
-    if (product.pricePerKgCentavos > 0) return product.pricePerKgCentavos;
-    if ((product.lastPricePerKgCentavos ?? 0) > 0) {
-      return product.lastPricePerKgCentavos!;
-    }
-    final priced =
-        batches
-            .where(
-              (b) =>
-                  b.productId == product.id &&
-                  !b.isArchived &&
-                  b.remainingQuantity > 0 &&
-                  (b.pricePerKgCentavos ?? 0) > 0,
-            )
-            .toList()
-          ..sort(
-            (a, b) => (b.createdAt ?? DateTime(0)).compareTo(
-              a.createdAt ?? DateTime(0),
-            ),
-          );
-    return priced.isEmpty ? 0 : priced.first.pricePerKgCentavos!;
-  }
+  int _databasePrice(Product product, List<InventoryBatch> batches) =>
+      fifoCurrentPrice(product, batches);
 
   int _sellingPrice(Product product, List<InventoryBatch> batches) {
+    final next = fifoLotsForProduct(product.id, batches).firstOrNull;
+    if ((next?.pricePerKgCentavos ?? 0) > 0) return next!.pricePerKgCentavos!;
     final manual = _manualPrices[product.id];
     if (manual == null) return _databasePrice(product, batches);
     final amount = double.tryParse(manual.text.trim());
@@ -104,6 +88,30 @@ class _PosScreenState extends State<PosScreen> {
         ? (amount * 100).round()
         : 0;
   }
+
+  int _fallbackPrice(Product product) {
+    final manual = _manualPrices[product.id];
+    if (manual != null) {
+      final value = double.tryParse(manual.text.trim());
+      return value != null && value.isFinite && value > 0
+          ? (value * 100).round()
+          : 0;
+    }
+    return product.pricePerKgCentavos > 0
+        ? product.pricePerKgCentavos
+        : product.lastPricePerKgCentavos ?? 0;
+  }
+
+  List<sales_model.TransactionItem> _saleItems(
+    Product product,
+    double quantity,
+    List<InventoryBatch> batches,
+  ) => fifoSaleItems(
+    product: product,
+    lots: batches,
+    quantity: quantity,
+    fallbackPricePerKg: _fallbackPrice(product),
+  );
 
   int _moneyInCentavos(String value) {
     final parsed = double.tryParse(value.trim());
@@ -168,7 +176,7 @@ class _PosScreenState extends State<PosScreen> {
     }
 
     try {
-      final items = selected.map((product) {
+      final items = selected.expand((product) {
         final quantity = _quantities[product.id]!;
         if (product.isPieceBased && quantity % 1 != 0) {
           throw FormatException(
@@ -178,19 +186,7 @@ class _PosScreenState extends State<PosScreen> {
         if (quantity > (stockByProduct[product.id] ?? 0)) {
           throw FormatException('Not enough ${product.name} in stock.');
         }
-        final estimatedWeightKg = _estimatedWeightFor(
-          product,
-          quantity,
-          batches,
-        );
-        return sales_model.TransactionItem(
-          productId: product.id,
-          productName: product.name,
-          sellUnit: product.sellUnit,
-          quantity: quantity,
-          estimatedWeightKg: estimatedWeightKg,
-          pricePerKgCentavos: _sellingPrice(product, batches),
-        );
+        return _saleItems(product, quantity, batches);
       }).toList();
       final total = items.fold<int>(
         0,
@@ -278,46 +274,6 @@ class _PosScreenState extends State<PosScreen> {
     );
   }
 
-  double _estimatedWeightFor(
-    Product product,
-    double quantity,
-    List<InventoryBatch> batches,
-  ) {
-    if (!product.isPieceBased) return quantity;
-    if (quantity % 1 != 0) {
-      throw FormatException(
-        'Enter a whole number of pieces for ${product.name}.',
-      );
-    }
-    final allocations = SalesService.allocateFifoPieces(
-      pieces: quantity.toInt(),
-      lots: batches
-          .where(
-            (batch) =>
-                batch.productId == product.id &&
-                !batch.isArchived &&
-                batch.remainingQuantity > 0,
-          )
-          .map(
-            (batch) => (
-              lotId: batch.id,
-              remainingPieces: batch.remainingQuantity.floor(),
-              avgKgPerPiece: batch.avgKgPerPiece ?? product.avgKgPerPiece,
-              pricePerKgCentavos:
-                  batch.pricePerKgCentavos ?? product.pricePerKgCentavos,
-              costBasisPerKgCentavos: batch.costBasisPerKgCentavos ?? 0,
-              receivedAt:
-                  batch.createdAt ?? DateTime.fromMillisecondsSinceEpoch(0),
-            ),
-          )
-          .toList(),
-    );
-    return allocations.fold<double>(
-      0,
-      (weight, allocation) => weight + allocation.estimatedWeightKg,
-    );
-  }
-
   Future<void> _chooseCustomer() async {
     final result = await CustomerPicker.show(context);
     if (mounted && result != null && result.chosen) {
@@ -364,9 +320,15 @@ class _PosScreenState extends State<PosScreen> {
                 )
                 .toList()
               ..sort((a, b) {
-                final aInStock = _availableQuantity(a, batches) > 0;
-                final bInStock = _availableQuantity(b, batches) > 0;
-                if (aInStock != bInStock) return aInStock ? -1 : 1;
+                final aLots = fifoLotsForProduct(a.id, batches);
+                final bLots = fifoLotsForProduct(b.id, batches);
+                if (aLots.isEmpty != bLots.isEmpty) {
+                  return aLots.isEmpty ? 1 : -1;
+                }
+                if (aLots.isNotEmpty && bLots.isNotEmpty) {
+                  final order = compareInventoryLots(aLots.first, bLots.first);
+                  if (order != 0) return order;
+                }
                 return a.name.toLowerCase().compareTo(b.name.toLowerCase());
               });
         final selected = products
@@ -377,10 +339,10 @@ class _PosScreenState extends State<PosScreen> {
           final q = double.tryParse(_quantityController(p).text) ?? 0;
           if (q > 0 && q.isFinite) {
             try {
-              total +=
-                  (_estimatedWeightFor(p, q, batches) *
-                          _sellingPrice(p, batches))
-                      .round();
+              total += _saleItems(p, q, batches).fold<int>(
+                0,
+                (totalPrice, item) => totalPrice + item.lineTotalCentavos,
+              );
             } catch (_) {}
           }
         }
@@ -404,10 +366,10 @@ class _PosScreenState extends State<PosScreen> {
             final q = double.tryParse(_quantityController(p).text) ?? 0;
             if (q > 0 && q.isFinite) {
               try {
-                suggested +=
-                    (_estimatedWeightFor(p, q, batches) *
-                            _sellingPrice(p, batches))
-                        .round();
+                suggested += _saleItems(p, q, batches).fold<int>(
+                  0,
+                  (totalPrice, item) => totalPrice + item.lineTotalCentavos,
+                );
               } catch (_) {}
             }
           }
@@ -428,6 +390,12 @@ class _PosScreenState extends State<PosScreen> {
                   (p.isPieceBased && q % 1 != 0) ||
                   _sellingPrice(p, batches) <= 0) {
                 _showMessage('Enter a valid quantity for ${p.name}.');
+                return;
+              }
+              try {
+                _saleItems(p, q, batches);
+              } on StateError catch (error) {
+                _showMessage(error.message);
                 return;
               }
             }
@@ -643,6 +611,21 @@ class _PosScreenState extends State<PosScreen> {
                                         refreshSuggestedAmount();
                                       },
                                     ),
+                                    for (final allocation in fifoPreview(
+                                      p.id,
+                                      batches,
+                                      double.tryParse(
+                                            _quantityController(p).text,
+                                          ) ??
+                                          0,
+                                      pieces: p.isPieceBased,
+                                    ))
+                                      Text(
+                                        'Batch ${allocation.lot.batchId ?? allocation.lot.referenceId ?? allocation.lot.id} · ${allocation.quantity.toStringAsFixed(allocation.quantity % 1 == 0 ? 0 : 2)} ${p.sellUnit} · ${formatPeso((allocation.lot.pricePerKgCentavos ?? 0) > 0 ? allocation.lot.pricePerKgCentavos! : _fallbackPrice(p))}/kg',
+                                        style: const TextStyle(
+                                          color: AppColors.textMuted,
+                                        ),
+                                      ),
                                     if (_databasePrice(p, batches) <= 0) ...[
                                       const SizedBox(height: 8),
                                       TextField(

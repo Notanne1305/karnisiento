@@ -3,17 +3,19 @@ import 'package:intl/intl.dart';
 import 'package:karnisiento/models/dashboard_data.dart';
 import 'package:karnisiento/models/live_pig_registration.dart';
 import 'package:karnisiento/screens/customers/customer_list_screen.dart';
-import 'package:karnisiento/screens/inventory/inventory_item_details_screen.dart';
+import 'package:karnisiento/screens/inventory/product_stock_details_screen.dart';
 import 'package:karnisiento/screens/inventory/inventory_screen.dart';
 import 'package:karnisiento/screens/more/more_screen.dart';
 import 'package:karnisiento/screens/sales/transaction_history_screen.dart';
 import 'package:karnisiento/services/dashboard_provider.dart';
 import 'package:karnisiento/services/inventory_service.dart';
+import 'package:karnisiento/services/inventory_stock_provider.dart';
 import 'package:karnisiento/utils/app_colors.dart';
 import 'package:karnisiento/utils/app_routes.dart';
 import 'package:karnisiento/utils/app_theme.dart';
 import 'package:karnisiento/widgets/app_bar.dart';
 import 'package:karnisiento/widgets/bottom_nav.dart';
+import 'package:karnisiento/widgets/customer_photo.dart';
 import 'package:karnisiento/widgets/ui_widgets.dart';
 import 'package:provider/provider.dart';
 
@@ -37,7 +39,7 @@ class _HomeScreenState extends State<HomeScreen> {
   late int _selectedIndex;
   String? _customerFilter;
   int _customerFilterVersion = 0;
-  String? _inventoryFilter;
+  InventoryArguments? _inventoryArguments;
   int _inventoryFilterVersion = 0;
   late final Stream<List<LivePigRegistration>> _pendingLivePigStream;
 
@@ -71,7 +73,10 @@ class _HomeScreenState extends State<HomeScreen> {
 
   void _openInventoryWithFilter(String filter) {
     setState(() {
-      _inventoryFilter = filter;
+      _inventoryArguments = InventoryArguments(
+        view: filter == 'Pending' ? InventoryView.batches : InventoryView.stock,
+        filter: filter,
+      );
       _inventoryFilterVersion++;
       _selectedIndex = HomeScreen.inventoryTab;
     });
@@ -221,7 +226,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 const TransactionHistoryScreen(),
                 InventoryScreen(
                   embedded: true,
-                  initialFilter: _inventoryFilter,
+                  arguments: _inventoryArguments,
                   filterVersion: _inventoryFilterVersion,
                 ),
                 CustomerListScreen(
@@ -395,16 +400,10 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _openStockSnapshotItem(StockSnapshotItem item) {
-    final batch = item.primaryBatch;
-    if (batch == null) {
-      _openInventoryWithFilter('Low stock');
-      return;
-    }
     Navigator.push(
       context,
       MaterialPageRoute<void>(
-        builder: (_) =>
-            InventoryItemDetailsScreen(product: item.product, batch: batch),
+        builder: (_) => ProductStockDetailsScreen(productId: item.product.id),
       ),
     );
   }
@@ -527,6 +526,8 @@ class _RecentTransactionRow extends StatelessWidget {
       onTap: onTap,
       child: Row(
         children: [
+          CustomerAvatar(photoUrl: item.customerPhotoUrl, radius: 20),
+          const SizedBox(width: 10),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,

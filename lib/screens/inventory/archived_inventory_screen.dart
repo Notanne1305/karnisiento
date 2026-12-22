@@ -172,16 +172,11 @@ class _ArchivedInventoryScreenState extends State<ArchivedInventoryScreen> {
                                 ),
                               ),
                               child: ListTile(
-                                leading:
-                                    entry.value.first.photoUrl?.isNotEmpty ==
-                                        true
-                                    ? BatchPhotoThumbnail(
-                                        photoUrl: entry.value.first.photoUrl!,
-                                      )
-                                    : const Icon(
-                                        Icons.inventory_2_outlined,
-                                        color: AppColors.primary,
-                                      ),
+                                leading: _ArchivedBatchPhoto(
+                                  key: ValueKey(entry.key),
+                                  batchCode: entry.key,
+                                  entries: entry.value,
+                                ),
                                 title: Text('Batch ${entry.key}'),
                                 subtitle: Text(
                                   '${entry.value.length} archived product entries',
@@ -259,6 +254,54 @@ class _ArchivedInventoryScreenState extends State<ArchivedInventoryScreen> {
       ),
     ),
   );
+}
+
+class _ArchivedBatchPhoto extends StatefulWidget {
+  const _ArchivedBatchPhoto({
+    super.key,
+    required this.batchCode,
+    required this.entries,
+  });
+
+  final String batchCode;
+  final List<InventoryBatch> entries;
+
+  @override
+  State<_ArchivedBatchPhoto> createState() => _ArchivedBatchPhotoState();
+}
+
+class _ArchivedBatchPhotoState extends State<_ArchivedBatchPhoto> {
+  late final Stream<String?> _registrationPhoto = context
+      .read<InventoryService>()
+      .watchLivePigBatchPhoto(widget.batchCode);
+
+  @override
+  Widget build(BuildContext context) {
+    for (final entry in widget.entries) {
+      final url = entry.photoUrl?.trim();
+      if (url != null && url.isNotEmpty) {
+        return BatchPhotoThumbnail(photoUrl: url);
+      }
+    }
+    const placeholder = Icon(
+      Icons.inventory_2_outlined,
+      color: AppColors.primary,
+    );
+    if (!widget.entries.any(
+      (entry) => entry.source.trim().toLowerCase() == 'own slaughter',
+    )) {
+      return placeholder;
+    }
+    return StreamBuilder<String?>(
+      stream: _registrationPhoto,
+      builder: (context, snapshot) {
+        final url = snapshot.data?.trim();
+        return url != null && url.isNotEmpty
+            ? BatchPhotoThumbnail(photoUrl: url)
+            : placeholder;
+      },
+    );
+  }
 }
 
 class _ArchiveError extends StatelessWidget {

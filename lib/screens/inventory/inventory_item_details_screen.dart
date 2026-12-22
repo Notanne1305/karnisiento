@@ -6,11 +6,11 @@ import 'package:intl/intl.dart';
 import 'package:karnisiento/models/inventory_batch.dart';
 import 'package:karnisiento/models/inventory_log.dart';
 import 'package:karnisiento/models/product.dart';
-import 'package:karnisiento/models/stock_adjustment.dart';
 import 'package:karnisiento/services/history_receipt_pdf.dart';
 import 'package:karnisiento/services/inventory_service.dart';
 import 'package:karnisiento/utils/app_colors.dart';
 import 'package:karnisiento/widgets/app_bar.dart';
+import 'package:karnisiento/widgets/stock_adjustment_dialog.dart';
 import 'package:karnisiento/widgets/typed_confirmation_dialog.dart';
 import 'package:karnisiento/widgets/ui_widgets.dart';
 import 'package:printing/printing.dart';
@@ -52,7 +52,7 @@ class _InventoryItemDetailsScreenState
   Future<void> _updatePrice() async {
     final price = await showDialog<int>(
       context: context,
-      builder: (_) => _EditPriceDialog(initialPriceCentavos: _priceCentavos),
+      builder: (_) => EditPriceDialog(initialPriceCentavos: _priceCentavos),
     );
     if (price == null || !mounted) return;
     final saved = await _perform(
@@ -78,102 +78,7 @@ class _InventoryItemDetailsScreenState
   }
 
   Future<void> _adjustStock() async {
-    final quantityController = TextEditingController();
-    final formKey = GlobalKey<FormState>();
-    var reason = StockAdjustmentReason.spoilage;
-    var isIncrease = false;
-    final result =
-        await showDialog<({double quantity, StockAdjustmentReason reason})>(
-          context: context,
-          builder: (dialogContext) => StatefulBuilder(
-            builder: (context, setDialogState) => AlertDialog(
-              title: const Text('Adjust Stock'),
-              content: Form(
-                key: formKey,
-                child: SingleChildScrollView(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      SegmentedButton<bool>(
-                        segments: const [
-                          ButtonSegment(value: false, label: Text('Decrease')),
-                          ButtonSegment(value: true, label: Text('Increase')),
-                        ],
-                        selected: {isIncrease},
-                        onSelectionChanged: (value) =>
-                            setDialogState(() => isIncrease = value.first),
-                      ),
-                      const SizedBox(height: 12),
-                      TextFormField(
-                        controller: quantityController,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                        ),
-                        decoration: InputDecoration(
-                          labelText: 'Quantity (${widget.batch.unit})',
-                        ),
-                        validator: (text) {
-                          final quantity = double.tryParse(text?.trim() ?? '');
-                          return quantity == null ||
-                                  !quantity.isFinite ||
-                                  quantity <= 0
-                              ? 'Enter a quantity greater than zero.'
-                              : null;
-                        },
-                      ),
-                      const SizedBox(height: 12),
-                      DropdownButtonFormField<StockAdjustmentReason>(
-                        initialValue: reason,
-                        decoration: const InputDecoration(labelText: 'Reason'),
-                        items: StockAdjustmentReason.values
-                            .map(
-                              (item) => DropdownMenuItem(
-                                value: item,
-                                child: Text(item.label),
-                              ),
-                            )
-                            .toList(),
-                        onChanged: (value) {
-                          if (value != null) {
-                            setDialogState(() {
-                              reason = value;
-                              if (reason !=
-                                  StockAdjustmentReason.countCorrection) {
-                                isIncrease = false;
-                              }
-                            });
-                          }
-                        },
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(dialogContext),
-                  child: const Text('Cancel'),
-                ),
-                FilledButton(
-                  onPressed: () {
-                    if (!formKey.currentState!.validate()) return;
-                    final value = double.tryParse(
-                      quantityController.text.trim(),
-                    );
-                    if (value == null) return;
-                    Navigator.pop(dialogContext, (
-                      quantity: isIncrease ? value : -value,
-                      reason: reason,
-                    ));
-                  },
-                  child: const Text('Save Adjustment'),
-                ),
-              ],
-            ),
-          ),
-        );
-    quantityController.dispose();
+    final result = await showStockAdjustmentDialog(context, widget.batch.unit);
     if (result == null || !mounted) return;
     double? remainingQuantity;
     await _perform(() async {
@@ -549,7 +454,7 @@ class _HistoryPreviewSection<T> extends StatelessWidget {
     required this.emptyMessage,
     required this.items,
     required this.itemBuilder,
-    this.maxPreviewItems = 2,
+    this.maxPreviewItems = 3,
     this.onPrint,
   });
 
@@ -814,16 +719,16 @@ class _PriceHistoryRow extends StatelessWidget {
   }
 }
 
-class _EditPriceDialog extends StatefulWidget {
-  const _EditPriceDialog({required this.initialPriceCentavos});
+class EditPriceDialog extends StatefulWidget {
+  const EditPriceDialog({super.key, required this.initialPriceCentavos});
 
   final int initialPriceCentavos;
 
   @override
-  State<_EditPriceDialog> createState() => _EditPriceDialogState();
+  State<EditPriceDialog> createState() => EditPriceDialogState();
 }
 
-class _EditPriceDialogState extends State<_EditPriceDialog> {
+class EditPriceDialogState extends State<EditPriceDialog> {
   final _formKey = GlobalKey<FormState>();
   late final TextEditingController _controller;
 

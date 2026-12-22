@@ -9,14 +9,15 @@ class Product {
     this.lastPricePerKgCentavos,
     this.sellUnit = 'kg',
     this.avgKgPerPiece,
-    this.lowStockKg = 5.0,
+    double? lowStockKg,
     this.isArchived = false,
     this.updatedAt,
     this.updatedByUserId,
     this.createdAt,
     this.photoUrl,
     this.photoPublicId,
-  });
+  }) : lowStockKg =
+           lowStockKg ?? (sellUnit == 'pc' || sellUnit == 'pcs' ? 2.0 : 5.0);
 
   final String id;
   final String name;
@@ -55,7 +56,9 @@ class Product {
               : null),
       sellUnit: sellUnit,
       avgKgPerPiece: (map['avgKgPerPiece'] as num?)?.toDouble(),
-      lowStockKg: (map['lowStockKg'] as num?)?.toDouble() ?? 5.0,
+      lowStockKg:
+          (map['lowStockKg'] as num?)?.toDouble() ??
+          (sellUnit == 'pc' ? 2.0 : 5.0),
       isArchived: map['isArchived'] as bool? ?? false,
       updatedAt: _asDateTime(map['updatedAt']),
       updatedByUserId: map['updatedByUserId'] as String?,

@@ -57,14 +57,21 @@ List<SalesBucket> reportSalesBuckets(ShopReport report, ReportPeriod period) {
   ];
 }
 
+typedef ReportExportCallback = void Function(
+  ShopReportKind kind, {
+  required bool print,
+});
+
 class ReportDashboard extends StatelessWidget {
   const ReportDashboard({
     super.key,
     required this.report,
     required this.period,
+    this.onExport,
   });
   final ShopReport report;
   final ReportPeriod period;
+  final ReportExportCallback? onExport;
 
   @override
   Widget build(BuildContext context) {
@@ -147,17 +154,48 @@ class ReportDashboard extends StatelessWidget {
             ),
             const SizedBox(height: 16),
             _Panel(
-              title: 'Sales trend',
+              title: 'Sales report',
+              kind: ShopReportKind.sales,
+              onExport: onExport,
               subtitle: period == ReportPeriod.today
                   ? 'Revenue by 4-hour period'
                   : 'Daily revenue',
-              child: _SalesChart(report: report, period: period),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _SalesChart(report: report, period: period),
+                  const SizedBox(height: 12),
+                  Text(
+                    'Recent sales',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  for (final sale in report.sales.take(5))
+                    _DetailRow(
+                      title: sale.customer,
+                      subtitle: DateFormat('MMM d, h:mm a').format(sale.date),
+                      value: ShopReportPdf.money(sale.total),
+                    ),
+                  if (report.sales.length > 5)
+                    _DetailsButton(
+                      label: 'View all sales',
+                      rows: [
+                        for (final sale in report.sales)
+                          (
+                            '${sale.customer} · ${DateFormat('MMM d, h:mm a').format(sale.date)}',
+                            ShopReportPdf.money(sale.total),
+                          ),
+                      ],
+                    ),
+                ],
+              ),
             ),
             const SizedBox(height: 12),
             LayoutBuilder(
               builder: (context, constraints) {
                 final inventory = _Panel(
                   title: 'Inventory levels',
+                  kind: ShopReportKind.inventory,
+                  onExport: onExport,
                   subtitle: 'Current stock · highest quantities by unit',
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -207,6 +245,8 @@ class ReportDashboard extends StatelessWidget {
                 );
                 final debts = _Panel(
                   title: 'Outstanding balances',
+                  kind: ShopReportKind.balances,
+                  onExport: onExport,
                   subtitle: 'Current customer balances',
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -257,34 +297,6 @@ class ReportDashboard extends StatelessWidget {
                   children: [inventory, const SizedBox(height: 12), debts],
                 );
               },
-            ),
-            const SizedBox(height: 12),
-            _Panel(
-              title: 'Recent sales',
-              subtitle: 'Transactions in the selected period',
-              child: Column(
-                children: [
-                  if (report.sales.isEmpty)
-                    const _NoData('No sales in this period.'),
-                  for (final sale in report.sales.take(5))
-                    _DetailRow(
-                      title: sale.customer,
-                      subtitle: DateFormat('MMM d, h:mm a').format(sale.date),
-                      value: ShopReportPdf.money(sale.total),
-                    ),
-                  if (report.sales.length > 5)
-                    _DetailsButton(
-                      label: 'View all sales',
-                      rows: [
-                        for (final sale in report.sales)
-                          (
-                            '${sale.customer} · ${DateFormat('MMM d, h:mm a').format(sale.date)}',
-                            ShopReportPdf.money(sale.total),
-                          ),
-                      ],
-                    ),
-                ],
-              ),
             ),
           ],
         ),
@@ -346,10 +358,14 @@ class _Panel extends StatelessWidget {
     required this.title,
     required this.subtitle,
     required this.child,
+    required this.kind,
+    required this.onExport,
   });
   final String title;
   final String subtitle;
   final Widget child;
+  final ShopReportKind kind;
+  final ReportExportCallback? onExport;
 
   @override
   Widget build(BuildContext context) => Container(
@@ -363,7 +379,26 @@ class _Panel extends StatelessWidget {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(title, style: Theme.of(context).textTheme.titleLarge),
+        Row(
+          children: [
+            Expanded(
+              child: Text(title, style: Theme.of(context).textTheme.titleLarge),
+            ),
+            if (onExport != null)
+              PopupMenuButton<bool>(
+                tooltip: 'Print or save ${kind.title}',
+                icon: const Icon(
+                  Icons.print_outlined,
+                  color: AppColors.primary,
+                ),
+                onSelected: (print) => onExport!(kind, print: print),
+                itemBuilder: (_) => const [
+                  PopupMenuItem(value: true, child: Text('Print')),
+                  PopupMenuItem(value: false, child: Text('Save / share PDF')),
+                ],
+              ),
+          ],
+        ),
         const SizedBox(height: 3),
         Text(subtitle, style: Theme.of(context).textTheme.bodySmall),
         const SizedBox(height: 16),

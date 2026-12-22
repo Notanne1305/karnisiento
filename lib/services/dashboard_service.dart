@@ -78,6 +78,7 @@ class DashboardService {
         recentTxSnap.metadata.isFromCache;
 
     final debtorNamesById = <String, String>{};
+    final resolvedCustomerPhotos = <String, String>{};
     final debtorDocs = <Map<String, dynamic>>[];
     for (final doc in debtorsSnap.docs) {
       final data = doc.data();
@@ -85,32 +86,38 @@ class DashboardService {
       if (name != null && name.isNotEmpty) {
         debtorNamesById[doc.id] = name;
       }
+      final photoUrl = (data['photoUrl'] as String?)?.trim();
+      if (photoUrl != null && photoUrl.isNotEmpty) {
+        resolvedCustomerPhotos[doc.id] = photoUrl;
+      }
       debtorDocs.add({'id': doc.id, ...data});
     }
 
-    // Resolve any missing customer names for the up-to-5 recent transactions.
-    final missingCustomerIds = <String>{};
+    // Resolve names/photos for customers referenced by the recent transactions.
+    final customerIdsToFetch = <String>{};
     for (final doc in recentTxSnap.docs) {
-      final data = doc.data();
-      final embeddedName = (data['customerName'] as String?)?.trim();
-      final customerId = (data['customerId'] as String?)?.trim();
-      if ((embeddedName == null || embeddedName.isEmpty) &&
-          customerId != null &&
+      final customerId = (doc.data()['customerId'] as String?)?.trim();
+      if (customerId != null &&
           customerId.isNotEmpty &&
           !debtorNamesById.containsKey(customerId)) {
-        missingCustomerIds.add(customerId);
+        customerIdsToFetch.add(customerId);
       }
     }
 
     final resolvedCustomerNames = Map<String, String>.from(debtorNamesById);
-    if (missingCustomerIds.isNotEmpty) {
+    if (customerIdsToFetch.isNotEmpty) {
       final customerDocs = await Future.wait(
-        missingCustomerIds.map((id) => paths.customers().doc(id).get()),
+        customerIdsToFetch.map((id) => paths.customers().doc(id).get()),
       );
       for (final doc in customerDocs) {
-        final name = (doc.data()?['name'] as String?)?.trim();
+        final data = doc.data();
+        final name = (data?['name'] as String?)?.trim();
         if (name != null && name.isNotEmpty) {
           resolvedCustomerNames[doc.id] = name;
+        }
+        final photoUrl = (data?['photoUrl'] as String?)?.trim();
+        if (photoUrl != null && photoUrl.isNotEmpty) {
+          resolvedCustomerPhotos[doc.id] = photoUrl;
         }
       }
     }
@@ -134,6 +141,7 @@ class DashboardService {
           .map((doc) => {'id': doc.id, ...doc.data()})
           .toList(),
       customerNamesById: resolvedCustomerNames,
+      customerPhotosById: resolvedCustomerPhotos,
       isFromCache: isFromCache,
     );
   }
@@ -148,6 +156,7 @@ class DashboardService {
     required List<InventoryBatch> activeBatches,
     required List<Map<String, dynamic>> recentTransactions,
     Map<String, String> customerNamesById = const {},
+    Map<String, String> customerPhotosById = const {},
     bool isFromCache = false,
   }) {
     final todayStart = DateUtils.dateOnly(now);
@@ -241,7 +250,7 @@ class DashboardService {
             total +
             (batch.remainingQuantity > 0 ? batch.remainingQuantity : 0.0),
       );
-      if (productBatches.isNotEmpty && kgLeft <= product.lowStockKg) {
+      if (kgLeft > 0 && kgLeft <= product.lowStockKg) {
         lowStockCount++;
       }
 
@@ -311,6 +320,9 @@ class DashboardService {
         totalCentavos: total,
         balanceCentavos: balance,
         status: status,
+        customerPhotoUrl: customerId != null && customerId.isNotEmpty
+            ? customerPhotosById[customerId]
+            : null,
       );
     }).toList();
 

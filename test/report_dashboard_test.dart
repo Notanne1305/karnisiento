@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:karnisiento/screens/reports/report_dashboard.dart';
 import 'package:karnisiento/services/report_service.dart';
+import 'package:karnisiento/services/shop_report_pdf.dart';
 import 'package:karnisiento/utils/app_theme.dart';
 
 ShopReport sampleReport({bool empty = false}) {
@@ -23,6 +24,37 @@ ShopReport sampleReport({bool empty = false}) {
 }
 
 void main() {
+  testWidgets('each report offers its own print action', (tester) async {
+    ShopReportKind? selected;
+    bool? printSelected;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(),
+        home: Scaffold(
+          body: ReportDashboard(
+            report: sampleReport(),
+            period: ReportPeriod.week,
+            onExport: (kind, {required print}) {
+              selected = kind;
+              printSelected = print;
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    for (final kind in ShopReportKind.values) {
+      final menu = find.byTooltip('Print or save ${kind.title}');
+      await tester.scrollUntilVisible(menu, 350);
+      await tester.tap(menu);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Print').last);
+      await tester.pumpAndSettle();
+      expect(selected, kind);
+      expect(printSelected, isTrue);
+    }
+  });
+
   test('sales buckets match the selected range and totals', () {
     final buckets = reportSalesBuckets(sampleReport(), ReportPeriod.week);
     expect(buckets, hasLength(7));
@@ -50,9 +82,11 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('Report overview'), findsOneWidget);
-      expect(find.text('Sales trend'), findsOneWidget);
+      expect(find.text('Sales report'), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.scrollUntilVisible(find.text('View all inventory'), 350);
+      await tester.ensureVisible(find.text('View all inventory'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('View all inventory'));
       await tester.pumpAndSettle();
       expect(find.text('Pork Belly'), findsWidgets);

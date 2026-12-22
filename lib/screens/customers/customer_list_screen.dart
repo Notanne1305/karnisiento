@@ -53,16 +53,6 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                       setState(() => _search = value.toLowerCase().trim()),
                 ),
               ),
-              IconButton(
-                tooltip: 'Archived customers',
-                icon: const Icon(Icons.archive_outlined),
-                onPressed: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => const ArchivedCustomersScreen(),
-                  ),
-                ),
-              ),
             ],
           ),
         ),

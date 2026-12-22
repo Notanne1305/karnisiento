@@ -85,7 +85,7 @@ class InventoryBatch {
     createdAt: _asDateTime(map['createdAt']),
     updatedAt: _asDateTime(map['updatedAt']),
     updatedByUserId: map['updatedByUserId'] as String?,
-    photoUrl: map['photoUrl'] as String? ?? map['documentationUrl'] as String?,
+    photoUrl: _photoUrl(map),
     photoPublicId: map['photoPublicId'] as String?,
     pricePerKgCentavos: (map['pricePerKgCentavos'] as num?)?.toInt(),
     costBasisPerKgCentavos: (map['costBasisPerKgCentavos'] as num?)?.toInt(),
@@ -125,6 +125,13 @@ class InventoryBatch {
   static DateTime? _asDateTime(Object? value) {
     if (value is Timestamp) return value.toDate();
     if (value is DateTime) return value;
+    return null;
+  }
+
+  static String? _photoUrl(Map<String, dynamic> map) {
+    for (final value in [map['photoUrl'], map['documentationUrl']]) {
+      if (value is String && value.trim().isNotEmpty) return value.trim();
+    }
     return null;
   }
 }

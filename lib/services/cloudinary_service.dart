@@ -43,7 +43,13 @@ class CloudinaryService {
             Uri.https('api.cloudinary.com', '/v1_1/$cloudName/image/upload'),
           )
           ..fields['upload_preset'] = uploadPreset
-          ..files.add(await http.MultipartFile.fromPath('file', image.path));
+          ..files.add(
+            http.MultipartFile.fromBytes(
+              'file',
+              await image.readAsBytes(),
+              filename: image.name,
+            ),
+          );
 
     final response = await _client.send(request);
     final body = await response.stream.bytesToString();

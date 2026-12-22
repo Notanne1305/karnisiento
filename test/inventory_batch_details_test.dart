@@ -152,6 +152,45 @@ void main() {
     expect(service.archivedBatchGroupCode, 'LP-1');
   });
 
+  testWidgets('depleted batch opens with zero-remaining products', (
+    tester,
+  ) async {
+    const batch = InventoryBatch(
+      id: 'lot-1',
+      batchId: 'LP-1',
+      productId: 'belly',
+      quantity: 10,
+      remainingQuantity: 0,
+      source: 'Own Slaughter',
+      costCentavos: 20000,
+    );
+    const product = Product(
+      id: 'belly',
+      name: 'Pork Belly',
+      pricePerKgCentavos: 28000,
+      sellUnit: 'kg',
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(),
+        home: const InventoryBatchDetailsScreen(
+          batchId: 'LP-1',
+          batches: [batch],
+          products: {'belly': product},
+          oldestStockDate: null,
+        ),
+      ),
+    );
+
+    expect(find.text('Depleted'), findsOneWidget);
+    expect(find.text('Pork Belly'), findsOneWidget);
+    expect(
+      find.textContaining('Remaining: 0 kg'),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('does not show an image for a batch without a photo', (
     tester,
   ) async {

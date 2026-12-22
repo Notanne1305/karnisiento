@@ -192,7 +192,9 @@ void main() {
           avgKgPerPiece: 1.5,
           pricePerKgCentavos: 30000,
           costBasisPerKgCentavos: 22000,
-          receivedAt: DateTime(2026, 12, 1),
+          deliveryDate: null,
+          createdAt: DateTime(2026, 12, 1),
+          batchCode: null,
         ),
         (
           lotId: 'lot-2',
@@ -200,7 +202,9 @@ void main() {
           avgKgPerPiece: 2,
           pricePerKgCentavos: 32000,
           costBasisPerKgCentavos: 24000,
-          receivedAt: DateTime(2026, 12, 2),
+          deliveryDate: null,
+          createdAt: DateTime(2026, 12, 2),
+          batchCode: null,
         ),
       ],
     );
@@ -328,14 +332,18 @@ void main() {
         remainingKg: 2.0,
         pricePerKgCentavos: 34000,
         costBasisPerKgCentavos: 22000,
-        receivedAt: DateTime(2026, 12, 1),
+        deliveryDate: null,
+        createdAt: DateTime(2026, 12, 1),
+        batchCode: null,
       ),
       (
         lotId: 'lot-2',
         remainingKg: 2.0,
         pricePerKgCentavos: 36000,
         costBasisPerKgCentavos: 23000,
-        receivedAt: DateTime(2026, 12, 2),
+        deliveryDate: null,
+        createdAt: DateTime(2026, 12, 2),
+        batchCode: null,
       ),
     ];
 

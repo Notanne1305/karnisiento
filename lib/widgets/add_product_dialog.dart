@@ -253,7 +253,9 @@ class _AddProductDialogState extends State<AddProductDialog> {
                           if (name.isEmpty) return 'Enter a product name.';
                           if (widget.existingNames.any(
                             (existing) => existing.trim().toLowerCase() == name,
-                          )) return 'This product is already in the list.';
+                          )) {
+                            return 'This product is already in the list.';
+                          }
                           return null;
                         },
                       ),

@@ -44,5 +44,11 @@ void main() {
       RegExp(r'/Type\s*/Page\b').allMatches(content).length,
       greaterThan(1),
     );
+    for (final kind in [ShopReportKind.inventory, ShopReportKind.balances]) {
+      final separate = await ShopReportPdf.build(report, kind: kind);
+      final pages = RegExp(r'/Type\s*/Page\b')
+          .allMatches(String.fromCharCodes(separate));
+      expect(pages.length, 1, reason: '${kind.title} excludes the sales table');
+    }
   });
 }

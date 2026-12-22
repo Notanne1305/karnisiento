@@ -117,6 +117,62 @@ class InventoryService {
   Future<void> restoreSupplier(String id) =>
       _setArchived(_suppliers, id, false, 'supplier');
 
+  Future<void> archiveSupplier(String id) =>
+      _setArchived(_suppliers, id, true, 'supplier');
+
+  Future<void> updateSupplier({
+    required String id,
+    required String name,
+    String? contactInfo,
+  }) async {
+    if (name.trim().isEmpty) {
+      throw ArgumentError('A supplier name is required.');
+    }
+    final reference = _suppliers.doc(id);
+    await _firestore.runTransaction((transaction) async {
+      final snapshot = await transaction.get(reference);
+      if (!snapshot.exists) throw StateError('The supplier no longer exists.');
+      transaction.update(reference, {
+        'name': name.trim(),
+        'contactInfo': contactInfo == null || contactInfo.trim().isEmpty
+            ? FieldValue.delete()
+            : contactInfo.trim(),
+        'updatedAt': FieldValue.serverTimestamp(),
+        'updatedByUserId': _userId,
+      });
+    });
+  }
+
+  Stream<List<InventoryBatch>> watchSupplierLots(String id) => _batches
+      .where('supplierId', isEqualTo: id)
+      .snapshots()
+      .map(
+        (snapshot) =>
+            snapshot.docs
+                .map(
+                  (doc) =>
+                      InventoryBatch.fromMap({...doc.data(), 'id': doc.id}),
+                )
+                .toList()
+              ..sort(
+                (a, b) => (b.deliveryDate ?? b.createdAt ?? DateTime(0))
+                    .compareTo(a.deliveryDate ?? a.createdAt ?? DateTime(0)),
+              ),
+      );
+
+  Future<void> deleteSupplier(String id) async {
+    final references = await Future.wait([
+      _batches.where('supplierId', isEqualTo: id).limit(1).get(),
+      _slaughterRecords.where('supplierId', isEqualTo: id).limit(1).get(),
+    ]);
+    if (references.any((snapshot) => snapshot.docs.isNotEmpty)) {
+      throw StateError(
+        'This supplier has inventory or live pig records. Archive it instead.',
+      );
+    }
+    await _suppliers.doc(id).delete();
+  }
+
   Future<String> createSupplier({
     required String name,
     String? contactInfo,
@@ -139,14 +195,64 @@ class InventoryService {
     return reference.id;
   }
 
-  Stream<List<InventoryBatch>> watchActiveBatches() => _batches
-      .where('isArchived', isEqualTo: false)
+  Stream<List<InventoryBatch>> watchActiveBatches() => _batches.snapshots().map(
+    (snapshot) => snapshot.docs
+        .map((doc) => InventoryBatch.fromMap({...doc.data(), 'id': doc.id}))
+        .where((lot) => !lot.isArchived)
+        .toList(),
+  );
+
+  Stream<({List<InventoryBatch> lots, bool isFromCache})> watchStockLots() =>
+      _batches
+          .where('remainingQuantity', isGreaterThan: 0)
+          .snapshots(includeMetadataChanges: true)
+          .map(
+            (snapshot) => (
+              lots: snapshot.docs
+                  .map(
+                    (doc) =>
+                        InventoryBatch.fromMap({...doc.data(), 'id': doc.id}),
+                  )
+                  .where((lot) => !lot.isArchived)
+                  .toList(),
+              isFromCache: snapshot.metadata.isFromCache,
+            ),
+          );
+
+  Stream<List<InventoryBatch>> watchUsedProductLots(
+    String productId,
+  ) => _batches
+      .where('productId', isEqualTo: productId)
+      .where('remainingQuantity', isEqualTo: 0)
       .snapshots()
       .map(
-        (snapshot) => snapshot.docs
-            .map((doc) => InventoryBatch.fromMap({...doc.data(), 'id': doc.id}))
-            .toList(),
+        (snapshot) =>
+            snapshot.docs
+                .map(
+                  (doc) =>
+                      InventoryBatch.fromMap({...doc.data(), 'id': doc.id}),
+                )
+                .where((lot) => !lot.isArchived && lot.remainingQuantity <= 0)
+                .toList()
+              ..sort(
+                (a, b) => (b.createdAt ?? b.deliveryDate ?? DateTime(0))
+                    .compareTo(a.createdAt ?? a.deliveryDate ?? DateTime(0)),
+              ),
       );
+
+  Future<void> updateLowStockThreshold(
+    String productId,
+    double quantity,
+  ) async {
+    if (!quantity.isFinite || quantity < 0) {
+      throw ArgumentError('Enter a valid non-negative stock threshold.');
+    }
+    await _products.doc(productId).update({
+      'lowStockKg': quantity,
+      'updatedAt': FieldValue.serverTimestamp(),
+      'updatedByUserId': _userId,
+    });
+  }
 
   Stream<List<InventoryBatch>> watchArchivedBatches() => _batches
       .where('isArchived', isEqualTo: true)
@@ -209,8 +315,10 @@ class InventoryService {
         .map((snapshot) {
           if (snapshot.docs.isEmpty) return null;
           final data = snapshot.docs.first.data();
-          return data['photoUrl'] as String? ??
-              data['documentationUrl'] as String?;
+          for (final value in [data['photoUrl'], data['documentationUrl']]) {
+            if (value is String && value.trim().isNotEmpty) return value.trim();
+          }
+          return null;
         });
   }
 
@@ -375,16 +483,17 @@ class InventoryService {
     required int costCentavos,
     required String sellUnit,
     double? avgKgPerPiece,
-    double lowStockKg = 5.0,
+    double? lowStockKg,
     String? photoUrl,
     String? photoPublicId,
   }) async {
+    final threshold = lowStockKg ?? (sellUnit == 'kg' ? 5.0 : 2.0);
     if (name.trim().isEmpty ||
         !{'kg', 'pc', 'pcs'}.contains(sellUnit.trim()) ||
         pricePerKgCentavos < 0 ||
         costCentavos < 0 ||
-        !lowStockKg.isFinite ||
-        lowStockKg < 0 ||
+        !threshold.isFinite ||
+        threshold < 0 ||
         (sellUnit != 'kg' &&
             (avgKgPerPiece == null ||
                 !avgKgPerPiece.isFinite ||
@@ -415,7 +524,7 @@ class InventoryService {
       'costCentavos': costCentavos,
       'sellUnit': sellUnit.trim() == 'pcs' ? 'pc' : sellUnit.trim(),
       'avgKgPerPiece': ?avgKgPerPiece,
-      'lowStockKg': lowStockKg,
+      'lowStockKg': threshold,
       if (photoUrl != null && photoUrl.isNotEmpty) 'photoUrl': photoUrl,
       if (photoPublicId != null && photoPublicId.isNotEmpty)
         'photoPublicId': photoPublicId,
@@ -431,6 +540,50 @@ class InventoryService {
     required String productId,
     required int pricePerKgCentavos,
   }) => updateProductPrices({productId: pricePerKgCentavos});
+
+  Future<void> updateProduct({
+    required String productId,
+    required String name,
+    required int pricePerKgCentavos,
+    required double lowStockKg,
+    double? avgKgPerPiece,
+    String? photoUrl,
+    String? photoPublicId,
+    bool removePhoto = false,
+  }) async {
+    if (name.trim().isEmpty ||
+        pricePerKgCentavos < 0 ||
+        !lowStockKg.isFinite ||
+        lowStockKg < 0 ||
+        (avgKgPerPiece != null &&
+            (!avgKgPerPiece.isFinite || avgKgPerPiece <= 0))) {
+      throw ArgumentError('Enter a valid name, price, and stock threshold.');
+    }
+    final products = await _products.get();
+    if (products.docs.any(
+      (doc) =>
+          doc.id != productId &&
+          (doc.data()['name'] as String? ?? '').trim().toLowerCase() ==
+              name.trim().toLowerCase(),
+    )) {
+      throw StateError('A product with this name already exists.');
+    }
+    await _products.doc(productId).update({
+      'name': name.trim(),
+      'pricePerKgCentavos': pricePerKgCentavos,
+      'lowStockKg': lowStockKg,
+      'avgKgPerPiece': ?avgKgPerPiece,
+      if (removePhoto) ...{
+        'photoUrl': FieldValue.delete(),
+        'photoPublicId': FieldValue.delete(),
+      } else if (photoUrl != null) ...{
+        'photoUrl': photoUrl,
+        'photoPublicId': photoPublicId ?? FieldValue.delete(),
+      },
+      'updatedAt': FieldValue.serverTimestamp(),
+      'updatedByUserId': _userId,
+    });
+  }
 
   Future<void> updateProductPrices(Map<String, int> pricesCentavos) async {
     if (pricesCentavos.values.any((price) => price < 0)) {

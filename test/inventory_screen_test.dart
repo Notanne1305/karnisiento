@@ -10,10 +10,50 @@ import 'package:karnisiento/models/supplier.dart';
 import 'package:karnisiento/screens/inventory/butchered_meat_screen.dart';
 import 'package:karnisiento/screens/inventory/inventory_screen.dart';
 import 'package:karnisiento/services/inventory_service.dart';
+import 'package:karnisiento/services/inventory_stock_provider.dart';
 import 'package:karnisiento/utils/app_theme.dart';
 import 'package:provider/provider.dart';
 
 void main() {
+  testWidgets('search survives view switching at large text scale', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final service = _FakeInventoryService();
+    addTearDown(service.dispose);
+    await tester.pumpWidget(
+      Provider<InventoryService>.value(
+        value: service,
+        child: MaterialApp(
+          theme: buildAppTheme(),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: const TextScaler.linear(1.3)),
+            child: child!,
+          ),
+          home: const InventoryScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Pork');
+    await tester.tap(find.text('Batches'));
+    await tester.pumpAndSettle();
+    expect(find.text('Pork'), findsOneWidget);
+    expect(find.text('Pending live pig batches'), findsNothing);
+    await tester.tap(find.text('Stock'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Out of stock'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Out of stock'));
+    await tester.pumpAndSettle();
+    expect(find.text('No matching products'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('supplier delivery saves each selected product entry', (
     tester,
   ) async {
@@ -145,7 +185,7 @@ void main() {
   });
 
   testWidgets(
-    'inventory stock is grouped by batch and oldest batches appear first',
+    'inventory stock is grouped by product and opens its oldest lots first',
     (tester) async {
       final service = _FakeInventoryService();
       await tester.pumpWidget(
@@ -161,23 +201,19 @@ void main() {
 
       expect(find.text('Supplier'), findsOneWidget);
       expect(find.text('Own Slaughter'), findsOneWidget);
-      final oldestBatch = find.text('Batch LP-OLD');
-      final newerBatch = find.text('Batch LP-NEW');
+      expect(find.text('Pork Belly'), findsOneWidget);
+      expect(find.text('20.0 kg'), findsOneWidget);
+      await tester.tap(find.text('Pork Belly'));
+      await tester.pumpAndSettle();
+      final oldestBatch = find.text('LP-OLD');
+      final newerBatch = find.text('LP-NEW');
       expect(oldestBatch, findsOneWidget);
       expect(newerBatch, findsOneWidget);
       expect(
         tester.getTopLeft(oldestBatch).dy,
         lessThan(tester.getTopLeft(newerBatch).dy),
       );
-      expect(find.text('Inventory batches'), findsOneWidget);
-      expect(find.text('Pork Belly'), findsNothing);
-      expect(find.text('Pork Ribs'), findsNothing);
-
-      await tester.tap(oldestBatch);
-      await tester.pumpAndSettle();
-      expect(find.text('Pork Belly'), findsOneWidget);
-      expect(find.text('Pork Ribs'), findsOneWidget);
-      expect(find.text('Pork Shoulder'), findsNothing);
+      expect(find.text('Selling next'), findsOneWidget);
     },
   );
 
@@ -223,7 +259,9 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Batch LP-OLD'));
+      await tester.tap(find.text('Batches'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('LP-OLD'));
       await tester.pumpAndSettle();
       expect(find.text('₱250 / kg'), findsOneWidget);
 
@@ -258,14 +296,50 @@ void main() {
         value: service,
         child: MaterialApp(
           theme: buildAppTheme(),
-          home: const InventoryScreen(initialFilter: 'Supplier'),
+          home: const InventoryScreen(
+            arguments: InventoryArguments(
+              view: InventoryView.batches,
+              filter: 'Supplier',
+            ),
+          ),
         ),
       ),
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Batch AB-SUPPLIER'), findsOneWidget);
-    expect(find.text('Batch LP-OLD'), findsNothing);
+    expect(find.text('AB-SUPPLIER'), findsOneWidget);
+    expect(find.text('LP-OLD'), findsNothing);
+  });
+
+  testWidgets('depleted batches are hidden from All and shown under Depleted', (
+    tester,
+  ) async {
+    final service = _FakeInventoryService()..addDepletedBatch();
+    await tester.pumpWidget(
+      Provider<InventoryService>.value(
+        value: service,
+        child: MaterialApp(
+          theme: buildAppTheme(),
+          home: const InventoryScreen(
+            arguments: InventoryArguments(
+              view: InventoryView.batches,
+              filter: 'All',
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('LP-OLD'), findsOneWidget);
+    expect(find.text('LP-DONE'), findsNothing);
+
+    await tester.ensureVisible(find.text('Depleted'));
+    await tester.tap(find.text('Depleted'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('LP-DONE'), findsOneWidget);
+    expect(find.text('LP-OLD'), findsNothing);
   });
 }
 
@@ -330,6 +404,9 @@ class _FakeInventoryService implements InventoryService {
     _batchesController.close();
   }
 
+  @override
+  Future<void> ensureDefaultParts() async {}
+
   void addSupplierBatch() {
     _batches.add(
       InventoryBatch(
@@ -342,6 +419,29 @@ class _FakeInventoryService implements InventoryService {
         costCentavos: 10000,
       ),
     );
+  }
+
+  void addDepletedBatch() {
+    _batches.addAll([
+      InventoryBatch(
+        id: 'done-belly',
+        batchId: 'LP-DONE',
+        productId: 'belly',
+        quantity: 4,
+        remainingQuantity: 0,
+        source: 'Own Slaughter',
+        costCentavos: 10000,
+      ),
+      InventoryBatch(
+        id: 'done-ribs',
+        batchId: 'LP-DONE',
+        productId: 'ribs',
+        quantity: 2,
+        remainingQuantity: 0,
+        source: 'Own Slaughter',
+        costCentavos: 8000,
+      ),
+    ]);
   }
 
   @override
@@ -400,6 +500,15 @@ class _FakeInventoryService implements InventoryService {
     yield List<InventoryBatch>.unmodifiable(_batches);
     yield* _batchesController.stream;
   }
+
+  @override
+  Stream<({List<InventoryBatch> lots, bool isFromCache})> watchStockLots() =>
+      watchActiveBatches().map(
+        (lots) => (
+          lots: lots.where((lot) => lot.remainingQuantity > 0).toList(),
+          isFromCache: false,
+        ),
+      );
 
   @override
   Stream<List<InventoryLog>> watchInventoryLogs({

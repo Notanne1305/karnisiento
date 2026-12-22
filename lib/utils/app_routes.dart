@@ -7,6 +7,7 @@ import 'package:karnisiento/screens/inventory/add_inventory_screen.dart';
 import 'package:karnisiento/screens/inventory/archived_inventory_screen.dart';
 import 'package:karnisiento/screens/more/archived_screen.dart';
 import 'package:karnisiento/screens/inventory/inventory_screen.dart';
+import 'package:karnisiento/services/inventory_stock_provider.dart';
 import 'package:karnisiento/screens/inventory/live_pig_screen.dart';
 import 'package:karnisiento/screens/inventory/butchered_meat_screen.dart';
 import 'package:karnisiento/screens/sales/pos_screen.dart';
@@ -18,6 +19,7 @@ import 'package:karnisiento/screens/customers/customer_list_screen.dart';
 import 'package:karnisiento/models/customer.dart';
 import 'package:karnisiento/screens/customers/record_payment_screen.dart';
 import 'package:karnisiento/screens/reports/reports_screen.dart';
+import 'package:karnisiento/screens/products/products_screen.dart';
 import 'package:karnisiento/screens/settings/settings_screen.dart';
 import 'package:karnisiento/screens/settings/pricing_screen.dart';
 import 'package:karnisiento/screens/suppliers/supplier_list_screen.dart';
@@ -52,6 +54,7 @@ class AppRoutes {
   static const String settings = '/settings';
   static const String pricing = '/pricing';
   static const String reports = '/reports';
+  static const String products = '/products';
   static const String suppliers = '/suppliers';
   static const String addSupplier = '/add-supplier';
   static const String supplierDetails = '/supplier-details';
@@ -92,9 +95,12 @@ class AppRoutes {
           builder: (_) => const AddInventoryScreen(),
         );
       case inventory:
+        final arguments = routeSettings.arguments;
         return MaterialPageRoute(
           settings: routeSettings,
-          builder: (_) => const InventoryScreen(),
+          builder: (_) => InventoryScreen(
+            arguments: arguments is InventoryArguments ? arguments : null,
+          ),
         );
       case archivedInventory:
         return MaterialPageRoute(
@@ -111,6 +117,11 @@ class AppRoutes {
           settings: routeSettings,
           builder: (_) => const ReportsScreen(),
         );
+      case products:
+        return MaterialPageRoute(
+          settings: routeSettings,
+          builder: (_) => const ProductsScreen(),
+        );
       case livePig:
         final registration = routeSettings.arguments;
         return MaterialPageRoute(
@@ -122,9 +133,12 @@ class AppRoutes {
           ),
         );
       case butcheredMeat:
+        final supplierId = routeSettings.arguments;
         return MaterialPageRoute(
           settings: routeSettings,
-          builder: (_) => const ButcheredMeatScreen(),
+          builder: (_) => ButcheredMeatScreen(
+            initialSupplierId: supplierId is String ? supplierId : null,
+          ),
         );
       case pos:
         return MaterialPageRoute(
@@ -182,9 +196,12 @@ class AppRoutes {
           builder: (_) => const AddSupplierScreen(),
         );
       case supplierDetails:
+        final supplierId = routeSettings.arguments;
         return MaterialPageRoute(
           settings: routeSettings,
-          builder: (_) => const SupplierDetailsScreen(),
+          builder: (_) => SupplierDetailsScreen(
+            supplierId: supplierId is String ? supplierId : null,
+          ),
         );
       case slaughterDetails:
         return MaterialPageRoute(

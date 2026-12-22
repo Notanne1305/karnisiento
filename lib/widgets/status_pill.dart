@@ -69,6 +69,14 @@ class StatusPill extends StatelessWidget {
       ),
     };
 
+    final resolvedIcon =
+        icon ??
+        switch (_resolvedKind) {
+          StatusKind.ownSlaughter => Icons.kitchen_outlined,
+          StatusKind.supplier => Icons.local_shipping_outlined,
+          _ => null,
+        };
+
     return Semantics(
       label: label,
       child: Container(
@@ -80,8 +88,8 @@ class StatusPill extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (icon != null) ...[
-              Icon(icon, size: 13, color: fg),
+            if (resolvedIcon != null) ...[
+              Icon(resolvedIcon, size: 13, color: fg),
               const SizedBox(width: 4),
             ],
             Flexible(

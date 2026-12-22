@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import 'package:karnisiento/services/sales_service.dart';
 import 'package:karnisiento/screens/sales/transaction_details_screen.dart';
 import 'package:karnisiento/utils/app_colors.dart';
+import 'package:karnisiento/widgets/customer_photo.dart';
 import 'package:karnisiento/widgets/customer_picker.dart';
 import 'package:karnisiento/widgets/ui_widgets.dart';
 import 'package:karnisiento/screens/sales/outstanding_payment_screen.dart';
@@ -185,63 +186,79 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                       onTap: () => doc.isDebtPayment
                           ? _openPayment(doc.id)
                           : _openTransaction(doc.id),
-                      child: Column(
+                      child: Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            '${doc.isDebtPayment ? 'Debt payment' : 'Sale'} · ${date == null ? 'Date unavailable' : DateFormat('MMM d, yyyy').format(date)}',
-                            style: const TextStyle(color: AppColors.textMuted),
+                          CustomerAvatar(
+                            photoUrl: doc.customerPhotoUrl,
+                            radius: 20,
                           ),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  name,
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '${doc.isDebtPayment ? 'Debt payment' : 'Sale'} · ${date == null ? 'Date unavailable' : DateFormat('MMM d, yyyy').format(date)}',
                                   style: const TextStyle(
-                                    fontWeight: FontWeight.w700,
+                                    color: AppColors.textMuted,
                                   ),
                                 ),
-                              ),
-                              Text(
-                                formatPeso(total),
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
-                            ],
-                          ),
-                          if (doc.isDebtPayment)
-                            Text(
-                              'Payment received · ${data['method'] ?? 'Not recorded'}',
-                            )
-                          else
-                            Text('Balance ${formatPeso(balance)}'),
-                          if (!doc.isDebtPayment && balance > 0)
-                            TextButton.icon(
-                              onPressed: () async {
-                                final saved =
-                                    await OutstandingPaymentScreen.open(
-                                      context,
-                                      doc.id,
-                                      balance,
-                                    );
-                                if (saved && context.mounted) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(
-                                      content: Text('Payment recorded.'),
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        name,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
                                     ),
-                                  );
-                                }
-                              },
-                              icon: const Icon(Icons.payments_outlined),
-                              label: const Text('Pay balance'),
+                                    Text(
+                                      formatPeso(total),
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                if (doc.isDebtPayment)
+                                  Text(
+                                    'Payment received · ${data['method'] ?? 'Not recorded'}',
+                                  )
+                                else
+                                  Text('Balance ${formatPeso(balance)}'),
+                                if (!doc.isDebtPayment && balance > 0)
+                                  TextButton.icon(
+                                    onPressed: () async {
+                                      final saved =
+                                          await OutstandingPaymentScreen.open(
+                                            context,
+                                            doc.id,
+                                            balance,
+                                          );
+                                      if (saved && context.mounted) {
+                                        ScaffoldMessenger.of(
+                                          context,
+                                        ).showSnackBar(
+                                          const SnackBar(
+                                            content: Text('Payment recorded.'),
+                                          ),
+                                        );
+                                      }
+                                    },
+                                    icon: const Icon(Icons.payments_outlined),
+                                    label: const Text('Pay balance'),
+                                  ),
+                                if (!doc.isDebtPayment && walkIn)
+                                  TextButton.icon(
+                                    onPressed: () => _assign(doc.id),
+                                    icon: const Icon(Icons.person_add_alt),
+                                    label: const Text('Assign customer'),
+                                  ),
+                              ],
                             ),
-                          if (!doc.isDebtPayment && walkIn)
-                            TextButton.icon(
-                              onPressed: () => _assign(doc.id),
-                              icon: const Icon(Icons.person_add_alt),
-                              label: const Text('Assign customer'),
-                            ),
+                          ),
                         ],
                       ),
                     ),

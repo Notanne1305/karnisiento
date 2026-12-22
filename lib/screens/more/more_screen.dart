@@ -30,6 +30,16 @@ class MoreScreen extends StatelessWidget {
         route: AppRoutes.profile,
       ),
       _MoreItem(
+        icon: Icons.inventory_2_outlined,
+        title: 'Products',
+        route: AppRoutes.products,
+      ),
+      _MoreItem(
+        icon: Icons.store_outlined,
+        title: 'Suppliers',
+        route: AppRoutes.suppliers,
+      ),
+      _MoreItem(
         icon: Icons.bar_chart_outlined,
         title: 'Reports',
         route: AppRoutes.reports,

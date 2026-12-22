@@ -1,75 +1,145 @@
 import 'package:flutter/material.dart';
-import 'package:karnisiento/utils/app_colors.dart';
+import 'package:karnisiento/models/supplier.dart';
+import 'package:karnisiento/services/inventory_service.dart';
+import 'package:karnisiento/utils/app_routes.dart';
 import 'package:karnisiento/widgets/app_bar.dart';
 import 'package:karnisiento/widgets/ui_widgets.dart';
+import 'package:provider/provider.dart';
 
-class SupplierListScreen extends StatelessWidget {
+class SupplierListScreen extends StatefulWidget {
   const SupplierListScreen({super.key});
+  @override
+  State<SupplierListScreen> createState() => _SupplierListScreenState();
+}
+
+class _SupplierListScreenState extends State<SupplierListScreen> {
+  late Stream<List<Supplier>> _suppliers;
+  String _query = '';
 
   @override
-  Widget build(BuildContext context) {
-    final suppliers = [
-      ('Farm Fresh Wholesalers', 'Last delivery Dec 1, 2026'),
-      ('Metro Pork Supply', 'Last delivery Nov 27, 2026'),
-      ('Bulacan Butcher House', 'Last delivery Nov 20, 2026'),
-    ];
-    return Scaffold(
-      appBar: const KarniAppBar(title: 'Suppliers'),
-      floatingActionButton: AddFab(
-        tooltip: 'Add supplier',
-        heroTag: 'suppliers-add-fab',
-        onPressed: () => Navigator.pushNamed(context, '/add-supplier'),
-      ),
-      floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(14, 14, 14, 96),
+  void initState() {
+    super.initState();
+    _suppliers = context.read<InventoryService>().watchSuppliers();
+  }
+
+  void _refresh() => setState(() {
+    _suppliers = context.read<InventoryService>().watchSuppliers();
+  });
+
+  Future<void> _add() async {
+    final saved = await Navigator.pushNamed(context, AppRoutes.addSupplier);
+    if (saved == true && mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Supplier added.')));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: const KarniAppBar(title: 'Suppliers'),
+    floatingActionButton: AddFab(
+      tooltip: 'Add supplier',
+      heroTag: 'suppliers-add-fab',
+      onPressed: _add,
+    ),
+    floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
+    body: SafeArea(
+      child: Column(
         children: [
-          const TextField(
-            decoration: InputDecoration(
-              hintText: 'Search suppliers',
-              prefixIcon: Icon(Icons.search),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
+            child: TextField(
+              decoration: const InputDecoration(
+                hintText: 'Search suppliers',
+                prefixIcon: Icon(Icons.search),
+              ),
+              onChanged: (value) =>
+                  setState(() => _query = value.trim().toLowerCase()),
             ),
           ),
-          const SizedBox(height: 10),
-          ...suppliers.map((supplier) => Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: InkWell(
-              onTap: () => Navigator.pushNamed(context, '/supplier-details'),
-              borderRadius: BorderRadius.circular(14),
-              child: SectionCard(
-                child: Row(
-                  children: [
-                    Container(
-                      width: 44,
-                      height: 44,
-                      decoration: BoxDecoration(
-                        color: AppColors.supplierBg,
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: const Icon(Icons.store_outlined,
-                          color: AppColors.supplierFg),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(supplier.$1,
-                              style: const TextStyle(fontWeight: FontWeight.w700)),
-                          Text(supplier.$2,
-                              style: const TextStyle(
-                                  color: AppColors.textMuted, fontSize: 12)),
-                        ],
-                      ),
-                    ),
-                    const StatusPill('Supplier', kind: 'supplier'),
-                  ],
-                ),
-              ),
+          Expanded(
+            child: StreamBuilder<List<Supplier>>(
+              stream: _suppliers,
+              builder: (context, snapshot) {
+                if (snapshot.hasError) {
+                  return ErrorState(
+                    message: 'Could not load suppliers.',
+                    onRetry: _refresh,
+                  );
+                }
+                if (!snapshot.hasData) return const SkeletonList();
+                final all = snapshot.data!;
+                final filtered = all
+                    .where(
+                      (supplier) =>
+                          supplier.name.toLowerCase().contains(_query) ||
+                          (supplier.contactInfo ?? '').toLowerCase().contains(
+                            _query,
+                          ),
+                    )
+                    .toList();
+                return RefreshIndicator(
+                  onRefresh: () async => _refresh(),
+                  child: ListView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.fromLTRB(14, 8, 14, 88),
+                    children: [
+                      if (filtered.isEmpty)
+                        EmptyState(
+                          icon: Icons.store_outlined,
+                          title: all.isEmpty
+                              ? 'No suppliers yet'
+                              : 'No matching suppliers',
+                          subtitle: all.isEmpty
+                              ? 'Add a supplier to record deliveries.'
+                              : 'Try a different search.',
+                          actionLabel: all.isEmpty ? 'Add Supplier' : null,
+                          onAction: all.isEmpty ? _add : null,
+                        )
+                      else
+                        for (final supplier in filtered)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 10),
+                            child: SectionCard(
+                              onTap: () => Navigator.pushNamed(
+                                context,
+                                AppRoutes.supplierDetails,
+                                arguments: supplier.id,
+                              ),
+                              child: Row(
+                                children: [
+                                  const Icon(Icons.store_outlined, size: 36),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          supplier.name,
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .titleMedium,
+                                        ),
+                                        if (supplier.contactInfo?.isNotEmpty ==
+                                            true)
+                                          Text(supplier.contactInfo!),
+                                      ],
+                                    ),
+                                  ),
+                                  const Icon(Icons.chevron_right),
+                                ],
+                              ),
+                            ),
+                          ),
+                    ],
+                  ),
+                );
+              },
             ),
-          )),
+          ),
         ],
       ),
-    );
-  }
+    ),
+  );
 }

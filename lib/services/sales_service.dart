@@ -4,6 +4,7 @@ import 'package:karnisiento/models/customer.dart';
 import 'package:karnisiento/models/transaction.dart';
 import 'package:karnisiento/services/firestore_paths.dart';
 import 'package:karnisiento/utils/customer_validation.dart';
+import 'package:karnisiento/utils/stock_fifo.dart';
 import 'package:karnisiento/models/outstanding_payment_receipt.dart';
 import 'package:karnisiento/models/sales_log_entry.dart';
 
@@ -31,13 +32,26 @@ class SalesService {
         double remainingKg,
         int pricePerKgCentavos,
         int costBasisPerKgCentavos,
-        DateTime receivedAt,
+        DateTime? deliveryDate,
+        DateTime? createdAt,
+        String? batchCode,
       })
     >
     lots,
   }) {
     final ordered = [...lots]
-      ..sort((a, b) => a.receivedAt.compareTo(b.receivedAt));
+      ..sort(
+        (a, b) => compareFifoLots(
+          aDeliveryDate: a.deliveryDate,
+          aCreatedAt: a.createdAt,
+          aCode: a.batchCode ?? a.lotId,
+          aId: a.lotId,
+          bDeliveryDate: b.deliveryDate,
+          bCreatedAt: b.createdAt,
+          bCode: b.batchCode ?? b.lotId,
+          bId: b.lotId,
+        ),
+      );
     var remaining = quantity;
     final allocations =
         <
@@ -84,13 +98,26 @@ class SalesService {
         double? avgKgPerPiece,
         int pricePerKgCentavos,
         int costBasisPerKgCentavos,
-        DateTime receivedAt,
+        DateTime? deliveryDate,
+        DateTime? createdAt,
+        String? batchCode,
       })
     >
     lots,
   }) {
     final ordered = [...lots]
-      ..sort((a, b) => a.receivedAt.compareTo(b.receivedAt));
+      ..sort(
+        (a, b) => compareFifoLots(
+          aDeliveryDate: a.deliveryDate,
+          aCreatedAt: a.createdAt,
+          aCode: a.batchCode ?? a.lotId,
+          aId: a.lotId,
+          bDeliveryDate: b.deliveryDate,
+          bCreatedAt: b.createdAt,
+          bCode: b.batchCode ?? b.lotId,
+          bId: b.lotId,
+        ),
+      );
     var piecesLeft = pieces;
     final allocations =
         <
@@ -455,24 +482,43 @@ class SalesService {
     return Stream.multi((controller) {
       List<SalesLogEntry>? sales;
       List<SalesLogEntry>? payments;
+      Map<String, String?> customerPhotos = const {};
       void emit() {
         if (sales == null || payments == null) return;
-        final names = {
-          for (final sale in sales!) sale.id: sale.data['customerName'],
-        };
-        final enrichedPayments = payments!.map(
-          (payment) => SalesLogEntry(
+        final salesById = {for (final sale in sales!) sale.id: sale.data};
+        String? photoFor(String? customerId) {
+          final id = customerId?.trim();
+          return id == null || id.isEmpty ? null : customerPhotos[id];
+        }
+
+        final enrichedSales = sales!.map((sale) {
+          final customerId = sale.data['customerId'] as String?;
+          return SalesLogEntry(
+            id: sale.id,
+            data: sale.data,
+            isDebtPayment: false,
+            customerPhotoUrl: photoFor(customerId),
+          );
+        });
+        final enrichedPayments = payments!.map((payment) {
+          final sale = salesById[payment.data['transactionId']];
+          final customerId =
+              (payment.data['customerId'] as String?)?.trim().isNotEmpty == true
+              ? payment.data['customerId'] as String?
+              : sale?['customerId'] as String?;
+          return SalesLogEntry(
             id: payment.id,
             isDebtPayment: true,
             data: {
               ...payment.data,
+              'customerId': ?customerId,
               'customerName':
-                  payment.data['customerName'] ??
-                  names[payment.data['transactionId']],
+                  payment.data['customerName'] ?? sale?['customerName'],
             },
-          ),
-        );
-        final entries = [...sales!, ...enrichedPayments]
+            customerPhotoUrl: photoFor(customerId),
+          );
+        });
+        final entries = [...enrichedSales, ...enrichedPayments]
           ..sort(
             (a, b) => (b.date ?? DateTime(0)).compareTo(a.date ?? DateTime(0)),
           );
@@ -504,9 +550,17 @@ class SalesService {
             .toList();
         emit();
       }, onError: controller.addError);
+      final customerSub = paths.customers().snapshots().listen((snapshot) {
+        customerPhotos = {
+          for (final doc in snapshot.docs)
+            doc.id: (doc.data()['photoUrl'] as String?)?.trim(),
+        };
+        emit();
+      }, onError: controller.addError);
       controller.onCancel = () async {
         await saleSub.cancel();
         await paymentSub.cancel();
+        await customerSub.cancel();
       };
     });
   }
@@ -651,9 +705,6 @@ class SalesService {
 
     final userId = _userId;
     final transactionReference = paths.transactions().doc();
-    final itemReferences = items
-        .map((_) => paths.transactionItems().doc())
-        .toList();
     final productIds = items.map((item) => item.productId).toSet();
 
     final batchReferencesByProduct =
@@ -733,12 +784,49 @@ class SalesService {
                 )
                 .toList()
               ..sort((a, b) {
-                final aDate = _toDateTime(a.data()?['createdAt']);
-                final bDate = _toDateTime(b.data()?['createdAt']);
-                return (aDate ?? DateTime.fromMillisecondsSinceEpoch(0))
-                    .compareTo(bDate ?? DateTime.fromMillisecondsSinceEpoch(0));
+                final aData = a.data();
+                final bData = b.data();
+                return compareFifoLots(
+                  aDeliveryDate: _toDateTime(aData?['deliveryDate']),
+                  aCreatedAt: _toDateTime(aData?['createdAt']),
+                  aCode: _batchCode(aData, a.id),
+                  aId: a.id,
+                  bDeliveryDate: _toDateTime(bData?['deliveryDate']),
+                  bCreatedAt: _toDateTime(bData?['createdAt']),
+                  bCode: _batchCode(bData, b.id),
+                  bId: b.id,
+                );
               });
-        var estimatedWeightKg = 0.0;
+        void resolveLot(String lotId, double quantity, double weight) {
+          final data = batchSnapshots[lotId]!.data()!;
+          final storedPrice = (data['pricePerKgCentavos'] as num?)?.toInt();
+          if (item.lotId != null &&
+              (item.lotId != lotId ||
+                  (item.estimatedWeightKg - weight).abs() > 1e-9 ||
+                  (storedPrice != null &&
+                      storedPrice > 0 &&
+                      storedPrice != item.pricePerKgCentavos))) {
+            throw StateError(
+              'Batch availability or price changed. Review the sale and try again.',
+            );
+          }
+          resolvedItems.add(
+            TransactionItem(
+              productId: item.productId,
+              productName: item.productName,
+              sellUnit: item.sellUnit,
+              quantity: quantity,
+              estimatedWeightKg: weight,
+              pricePerKgCentavos: storedPrice != null && storedPrice > 0
+                  ? storedPrice
+                  : item.pricePerKgCentavos,
+              lotId: lotId,
+              costBasisPerKgCentavos: (data['costBasisPerKgCentavos'] as num?)
+                  ?.toInt(),
+            ),
+          );
+        }
+
         if (_normalizeSellUnit(item.sellUnit) == 'kg') {
           final allocations = allocateFifo(
             quantity: item.quantity,
@@ -756,14 +844,18 @@ class SalesService {
                     productPricePerKg,
                 costBasisPerKgCentavos:
                     (data['costBasisPerKgCentavos'] as num?)?.toInt() ?? 0,
-                receivedAt:
-                    _toDateTime(data['createdAt']) ??
-                    DateTime.fromMillisecondsSinceEpoch(0),
+                deliveryDate: _toDateTime(data['deliveryDate']),
+                createdAt: _toDateTime(data['createdAt']),
+                batchCode: _batchCode(data, batch.id),
               );
             }).toList(),
           );
           for (final allocation in allocations) {
-            estimatedWeightKg += allocation.quantity;
+            resolveLot(
+              allocation.lotId,
+              allocation.quantity,
+              allocation.quantity,
+            );
             remainingByBatch.update(
               allocation.lotId,
               (quantity) => quantity - allocation.quantity,
@@ -801,14 +893,18 @@ class SalesService {
                     productPricePerKg,
                 costBasisPerKgCentavos:
                     (data['costBasisPerKgCentavos'] as num?)?.toInt() ?? 0,
-                receivedAt:
-                    _toDateTime(data['createdAt']) ??
-                    DateTime.fromMillisecondsSinceEpoch(0),
+                deliveryDate: _toDateTime(data['deliveryDate']),
+                createdAt: _toDateTime(data['createdAt']),
+                batchCode: _batchCode(data, batch.id),
               );
             }).toList(),
           );
           for (final allocation in allocations) {
-            estimatedWeightKg += allocation.estimatedWeightKg;
+            resolveLot(
+              allocation.lotId,
+              allocation.pieces.toDouble(),
+              allocation.estimatedWeightKg,
+            );
             remainingByBatch.update(
               allocation.lotId,
               (quantity) => quantity - allocation.pieces,
@@ -827,7 +923,6 @@ class SalesService {
             );
           }
         }
-        resolvedItems.add(item.withEstimatedWeight(estimatedWeightKg));
       }
 
       final total = resolvedItems.fold<int>(
@@ -874,7 +969,7 @@ class SalesService {
       }
       for (var index = 0; index < resolvedItems.length; index++) {
         transaction.set(
-          itemReferences[index],
+          paths.transactionItems().doc(),
           resolvedItems[index].toMap(transactionId: transactionReference.id),
         );
       }
@@ -920,6 +1015,13 @@ class SalesService {
 
   String _normalizeSellUnit(String sellUnit) =>
       sellUnit == 'pcs' ? 'pc' : sellUnit;
+
+  String _batchCode(Map<String, dynamic>? data, String fallbackId) {
+    for (final value in [data?['batchId'], data?['referenceId']]) {
+      if (value is String && value.trim().isNotEmpty) return value.trim();
+    }
+    return fallbackId;
+  }
 
   DateTime? _toDateTime(Object? value) {
     if (value is Timestamp) return value.toDate();

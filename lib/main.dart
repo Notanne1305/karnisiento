@@ -14,10 +14,10 @@ import 'package:karnisiento/services/firestore_paths.dart';
 import 'package:karnisiento/services/inventory_service.dart';
 import 'package:karnisiento/services/live_pig_draft_provider.dart';
 import 'package:karnisiento/services/sales_service.dart';
-import 'package:karnisiento/utils/app_colors.dart';
 import 'package:karnisiento/utils/app_constants.dart';
 import 'package:karnisiento/utils/app_routes.dart';
 import 'package:karnisiento/utils/app_theme.dart';
+import 'package:karnisiento/widgets/app_loading_screen.dart';
 import 'package:karnisiento/widgets/debt_reminder.dart';
 import 'package:provider/provider.dart';
 
@@ -76,11 +76,12 @@ class _AuthRouterState extends State<_AuthRouter> {
     stream: _authChanges,
     builder: (context, snapshot) {
       if (snapshot.connectionState == ConnectionState.waiting) {
-        return const Scaffold(
-          backgroundColor: AppColors.background,
-          body: Center(
-            child: CircularProgressIndicator(color: AppColors.primary),
-          ),
+        return MaterialApp(
+          key: const ValueKey('loading'),
+          title: AppConstants.appName,
+          debugShowCheckedModeBanner: false,
+          theme: buildAppTheme(),
+          home: const AppLoadingScreen(),
         );
       }
 
@@ -207,12 +208,7 @@ class _ProfileStartupState extends State<_ProfileStartup> {
         );
       }
       if (snapshot.connectionState != ConnectionState.done) {
-        return const Scaffold(
-          backgroundColor: AppColors.background,
-          body: Center(
-            child: CircularProgressIndicator(color: AppColors.primary),
-          ),
-        );
+        return const AppLoadingScreen();
       }
       return const HomeScreen();
     },

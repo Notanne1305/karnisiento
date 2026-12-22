@@ -275,15 +275,11 @@ ThemeData buildAppTheme() {
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AppSpacing.radiusPill),
       ),
-      labelStyle: WidgetStateTextStyle.resolveWith(
-        (states) => TextStyle(
-          fontFamily: 'Inter',
-          fontSize: 13,
-          fontWeight: FontWeight.w600,
-          color: states.contains(WidgetState.selected)
-              ? AppColors.onPrimary
-              : AppColors.text,
-        ),
+      labelStyle: const TextStyle(
+        fontFamily: 'Inter',
+        fontSize: 13,
+        fontWeight: FontWeight.w600,
+        color: AppColors.text,
       ),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
     ),

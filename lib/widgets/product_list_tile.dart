@@ -34,7 +34,17 @@ class ProductPhoto extends StatelessWidget {
           width: size,
           height: size,
           fit: BoxFit.cover,
-          errorBuilder: _photoErrorBuilder,
+          errorBuilder: (context, error, stackTrace) {
+            final assetPath = _assetPath;
+            if (assetPath == null) return _photoPlaceholder;
+            return Image.asset(
+              assetPath,
+              width: size,
+              height: size,
+              fit: BoxFit.cover,
+              errorBuilder: _photoErrorBuilder,
+            );
+          },
         ),
       );
     }
@@ -58,20 +68,19 @@ class ProductPhoto extends StatelessWidget {
     BuildContext context,
     Object error,
     StackTrace? stackTrace,
-  ) =>
-      _photoPlaceholder;
+  ) => _photoPlaceholder;
 
   Widget get _photoPlaceholder => Container(
-        width: size,
-        height: size,
-        color: AppColors.photoPlaceholder,
-        alignment: Alignment.center,
-        child: Icon(
-          Icons.set_meal_outlined,
-          color: AppColors.primary,
-          size: size * 0.55,
-        ),
-      );
+    width: size,
+    height: size,
+    color: AppColors.photoPlaceholder,
+    alignment: Alignment.center,
+    child: Icon(
+      Icons.set_meal_outlined,
+      color: AppColors.primary,
+      size: size * 0.55,
+    ),
+  );
 }
 
 /// A product row: 44 px rounded image, two text lines, right-aligned figures.

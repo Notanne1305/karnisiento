@@ -16,7 +16,8 @@ import 'package:karnisiento/widgets/ui_widgets.dart';
 import 'package:provider/provider.dart';
 
 class ButcheredMeatScreen extends StatefulWidget {
-  const ButcheredMeatScreen({super.key});
+  const ButcheredMeatScreen({super.key, this.initialSupplierId});
+  final String? initialSupplierId;
 
   @override
   State<ButcheredMeatScreen> createState() => _ButcheredMeatScreenState();
@@ -49,6 +50,7 @@ class _ButcheredMeatScreenState extends State<ButcheredMeatScreen> {
   @override
   void initState() {
     super.initState();
+    _supplierId = widget.initialSupplierId;
     final service = context.read<InventoryService>();
     _productsStream = service.watchActiveProducts();
     _loadDefaultParts(service);
@@ -1148,16 +1150,19 @@ class _ButcheredPriceCard extends StatelessWidget {
               onSubmitted: (_) => onToggle(),
             ),
             if (product.lastPricePerKgCentavos != null)
-              ActionChip(
-                label: Text(
-                  '${formatPeso(product.lastPricePerKgCentavos!)} · Recent price',
+              Align(
+                alignment: Alignment.centerLeft,
+                child: ActionChip(
+                  label: Text(
+                    '${formatPeso(product.lastPricePerKgCentavos!)} · Recent price',
+                  ),
+                  onPressed: () {
+                    final value = (product.lastPricePerKgCentavos! / 100)
+                        .toStringAsFixed(2);
+                    price.text = value;
+                    onChanged(value);
+                  },
                 ),
-                onPressed: () {
-                  final value = (product.lastPricePerKgCentavos! / 100)
-                      .toStringAsFixed(2);
-                  price.text = value;
-                  onChanged(value);
-                },
               ),
             SizedBox(
               width: double.infinity,
