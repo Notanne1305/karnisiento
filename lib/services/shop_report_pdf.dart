@@ -4,6 +4,15 @@ import 'package:karnisiento/services/report_service.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
+enum ShopReportKind {
+  sales('Sales report'),
+  inventory('Inventory report'),
+  balances('Outstanding balances report');
+
+  const ShopReportKind(this.title);
+  final String title;
+}
+
 class ShopReportPdf {
   static String money(int centavos) =>
       'PHP ${NumberFormat('#,##0.00', 'en_US').format(centavos / 100)}';
@@ -16,6 +25,7 @@ class ShopReportPdf {
 
   static Future<Uint8List> build(
     ShopReport report, {
+    ShopReportKind kind = ShopReportKind.sales,
     PdfPageFormat format = PdfPageFormat.a4,
   }) async {
     final regular = pw.Font.ttf(
@@ -25,7 +35,7 @@ class ShopReportPdf {
       await rootBundle.load('assets/fonts/Inter-Bold.ttf'),
     );
     final doc = pw.Document(
-      title: 'KarniSiento shop report',
+      title: 'KarniSiento ${kind.title}',
       version: PdfVersion.pdf_1_4,
       theme: pw.ThemeData.withFont(base: regular, bold: bold),
     );
@@ -69,12 +79,13 @@ class ShopReportPdf {
             'KARNISIENTO',
             style: pw.TextStyle(fontSize: 20, fontWeight: pw.FontWeight.bold),
           ),
-          pw.Text('Shop report', style: const pw.TextStyle(fontSize: 14)),
+          pw.Text(kind.title, style: const pw.TextStyle(fontSize: 14)),
           pw.SizedBox(height: 8),
           pw.Text('Period: ${periodLabel(report.range)}'),
           pw.Text('Generated: ${date.format(report.generatedAt)}'),
           if (report.fromCache)
             pw.Text('Some data was loaded from the local cache.'),
+          if (kind == ShopReportKind.sales) ...[
           heading('Sales summary'),
           table(
             ['Metric', 'Amount'],
@@ -82,7 +93,8 @@ class ShopReportPdf {
               ['Sales revenue', money(report.revenue)],
               ['Collections in period', money(report.collections)],
               ['Transactions', '${report.sales.length}'],
-              ['Current outstanding balance', money(report.outstanding)],
+              ['Average sale', money(report.sales.isEmpty ? 0 :
+                  (report.revenue / report.sales.length).round())],
             ],
           ),
           heading('Sales in period'),
@@ -98,6 +110,8 @@ class ShopReportPdf {
                 ],
             ],
           ),
+          ],
+          if (kind == ShopReportKind.inventory) ...[
           heading('Current inventory'),
           table(
             ['Product', 'Available quantity'],
@@ -106,13 +120,17 @@ class ShopReportPdf {
                 [item.name, '${item.quantity.toStringAsFixed(2)} ${item.unit}'],
             ],
           ),
+          ],
+          if (kind == ShopReportKind.balances) ...[
           heading('Current outstanding balances'),
+          pw.Text('Total outstanding: ${money(report.outstanding)}'),
           table(
             ['Customer', 'Balance'],
             [
               for (final debt in report.debts) [debt.name, money(debt.balance)],
             ],
           ),
+          ],
         ],
       ),
     );

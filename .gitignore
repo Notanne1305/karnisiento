@@ -50,6 +50,11 @@ app.*.map.json
 #Development
 /memory bank
 
+# Local analyzer output and helper scripts
+/analyze_*.txt
+/analyze_*.json
+/build_fix.bat
+
 # Environment and Firebase secrets/config
 .env
 .env.*
