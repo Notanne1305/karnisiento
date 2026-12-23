@@ -7,6 +7,12 @@ import 'package:karnisiento/services/report_service.dart';
 import 'package:karnisiento/services/shop_report_pdf.dart';
 import 'package:karnisiento/utils/app_colors.dart';
 
+String _reportUnitLabel(String unit) => switch (unit.trim().toLowerCase()) {
+  'kg' || 'kilogram' || 'kilograms' => 'per kilogram',
+  'pc' || 'pcs' || 'piece' || 'pieces' => 'per piece',
+  _ => unit,
+};
+
 class SalesBucket {
   const SalesBucket(this.label, this.description, this.centavos);
   final String label;
@@ -207,7 +213,7 @@ class ReportDashboard extends StatelessWidget {
                           Padding(
                             padding: const EdgeInsets.only(bottom: 8),
                             child: Text(
-                              entry.key,
+                              _reportUnitLabel(entry.key),
                               style: Theme.of(context).textTheme.labelLarge,
                             ),
                           ),
@@ -222,7 +228,7 @@ class ReportDashboard extends StatelessWidget {
                               _BarValue(
                                 item.name,
                                 item.quantity,
-                                '${_quantity(item.quantity)} ${item.unit}',
+                                '${_quantity(item.quantity)} ${_reportUnitLabel(item.unit)}',
                               ),
                           ],
                           color: AppColors.chartCash,
@@ -236,7 +242,7 @@ class ReportDashboard extends StatelessWidget {
                             for (final item in report.stock)
                               (
                                 item.name,
-                                '${_quantity(item.quantity)} ${item.unit}',
+                                '${_quantity(item.quantity)} ${_reportUnitLabel(item.unit)}',
                               ),
                           ],
                         ),

@@ -30,7 +30,7 @@ class SettingsScreen extends StatelessWidget {
                   child: Column(
                     children: [
                       CircleAvatar(
-                        radius: 52,
+                        radius: 44,
                         backgroundColor: AppColors.primary.withValues(alpha: 0.12),
                         foregroundImage:
                             photoURL != null ? NetworkImage(photoURL) : null,
@@ -48,20 +48,42 @@ class SettingsScreen extends StatelessWidget {
                       const SizedBox(height: 14),
                       Text(
                         userName,
+                        textAlign: TextAlign.center,
                         style: const TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w700,
+                          fontSize: 22,
+                          fontWeight: FontWeight.w800,
                         ),
                       ),
-                      if (userEmail != null) ...[
-                        const SizedBox(height: 4),
-                        Text(
-                          userEmail,
-                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: AppColors.textSecondary,
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                SectionCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Account information',
+                        style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+                      ),
+                      const Divider(height: 24),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Icon(Icons.email_outlined, size: 21, color: AppColors.textMuted),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text('Email address', style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
+                                const SizedBox(height: 3),
+                                Text(userEmail?.trim().isNotEmpty == true ? userEmail! : 'Not provided'),
+                              ],
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ],
                   ),
                 ),

@@ -747,6 +747,7 @@ class SalesService {
 
       final quantitiesByBatch = <String, double>{};
       final remainingByBatch = <String, double>{};
+      final pieceIndexesByBatch = <String, Set<int>>{};
       final resolvedItems = <TransactionItem>[];
       for (final item in items) {
         final productSnapshot = productSnapshots[item.productId]!;
@@ -823,6 +824,8 @@ class SalesService {
               lotId: lotId,
               costBasisPerKgCentavos: (data['costBasisPerKgCentavos'] as num?)
                   ?.toInt(),
+              pieceIndexes: item.pieceIndexes,
+              pieceWeightsKg: item.pieceWeightsKg,
             ),
           );
         }
@@ -873,6 +876,46 @@ class SalesService {
               ifAbsent: () => allocation.quantity,
             );
           }
+        } else if (item.pieceIndexes.isNotEmpty) {
+          final lotId = item.lotId;
+          if (lotId == null || item.pieceWeightsKg.length != item.pieceIndexes.length ||
+              item.pieceIndexes.length != item.quantity.toInt()) {
+            throw StateError('Choose valid weighed pieces for ${item.productName}.');
+          }
+          final batchData = batchSnapshots[lotId]?.data();
+          if (batchData == null || batchData['productId'] != item.productId) {
+            throw StateError('The selected piece batch is no longer available.');
+          }
+          final rawRemaining = batchData['remainingPieceWeightsKg'];
+          final rawOriginal = batchData['pieceWeightsKg'];
+          final average = (batchData['avgKgPerPiece'] as num?)?.toDouble() ?? productAverage ?? 0;
+          final remainingPieces = (remainingByBatch[lotId] ??
+              (batchData['remainingQuantity'] as num?)?.toDouble() ?? 0).floor();
+          final availableWeights = rawRemaining is List && rawRemaining.isNotEmpty
+              ? rawRemaining.whereType<num>().map((value) => value.toDouble()).toList()
+              : rawOriginal is List && rawOriginal.isNotEmpty
+                  ? rawOriginal.whereType<num>().map((value) => value.toDouble()).take(remainingPieces).toList()
+                  : List<double>.filled(remainingPieces, average);
+          final uniqueIndexes = item.pieceIndexes.toSet();
+          if (uniqueIndexes.length != item.pieceIndexes.length ||
+              item.pieceIndexes.any((index) => index < 0 || index >= availableWeights.length) ||
+              item.pieceIndexes.asMap().entries.any((entry) =>
+                  (availableWeights[item.pieceIndexes[entry.key]] - item.pieceWeightsKg[entry.key]).abs() > 1e-9)) {
+            throw StateError('Piece availability changed. Review the selected pieces.');
+          }
+          final weight = item.pieceWeightsKg.fold<double>(0, (sum, value) => sum + value);
+          resolveLot(lotId, item.quantity, weight);
+          pieceIndexesByBatch.putIfAbsent(lotId, () => <int>{}).addAll(item.pieceIndexes);
+          remainingByBatch.update(
+            lotId,
+            (quantity) => quantity - item.quantity,
+            ifAbsent: () => remainingPieces - item.quantity,
+          );
+          quantitiesByBatch.update(
+            lotId,
+            (quantity) => quantity + item.quantity,
+            ifAbsent: () => item.quantity,
+          );
         } else {
           final allocations = allocateFifoPieces(
             pieces: item.quantity.toInt(),
@@ -982,6 +1025,11 @@ class SalesService {
             (batchData['remainingQuantity'] as num?)?.toDouble() ?? 0;
         transaction.update(batchSnapshot.reference, {
           'remainingQuantity': remaining - entry.value,
+          if (pieceIndexesByBatch[entry.key]?.isNotEmpty == true)
+            'remainingPieceWeightsKg': _remainingPieceWeightsAfterSale(
+              batchData,
+              pieceIndexesByBatch[entry.key]!,
+            ),
           'updatedAt': FieldValue.serverTimestamp(),
           'updatedByUserId': userId,
         });
@@ -1011,6 +1059,25 @@ class SalesService {
       );
     });
     return receipt;
+  }
+
+  List<double> _remainingPieceWeightsAfterSale(
+    Map<String, dynamic> batchData,
+    Set<int> soldIndexes,
+  ) {
+    final rawRemaining = batchData['remainingPieceWeightsKg'];
+    final rawOriginal = batchData['pieceWeightsKg'];
+    final remainingCount = ((batchData['remainingQuantity'] as num?)?.toDouble() ?? 0).floor();
+    final average = (batchData['avgKgPerPiece'] as num?)?.toDouble() ?? 0;
+    final weights = rawRemaining is List && rawRemaining.isNotEmpty
+        ? rawRemaining.whereType<num>().map((value) => value.toDouble()).toList()
+        : rawOriginal is List && rawOriginal.isNotEmpty
+            ? rawOriginal.whereType<num>().map((value) => value.toDouble()).take(remainingCount).toList()
+            : List<double>.filled(remainingCount, average);
+    for (final index in soldIndexes.toList()..sort((a, b) => b.compareTo(a))) {
+      if (index >= 0 && index < weights.length) weights.removeAt(index);
+    }
+    return weights;
   }
 
   String _normalizeSellUnit(String sellUnit) =>

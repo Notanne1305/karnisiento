@@ -61,6 +61,9 @@ class _HomeScreenState extends State<HomeScreen> {
 
   void _openTab(int index) {
     setState(() => _selectedIndex = index);
+    if (index == HomeScreen.homeTab) {
+      context.read<DashboardProvider>().load(refresh: true);
+    }
   }
 
   void _openCustomersWithFilter(String filter) {

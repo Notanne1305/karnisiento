@@ -266,51 +266,77 @@ class _OutstandingPaymentScreenState extends State<OutstandingPaymentScreen> {
                         ),
                       if (_method == 'GCash') ...[
                         const SizedBox(height: 12),
-                        TextField(
-                          controller: _reference,
-                          decoration: const InputDecoration(
-                            labelText: 'Reference number (optional)',
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: AppColors.surfaceSubtle,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: AppColors.border),
                           ),
-                        ),
-                        Wrap(
-                          spacing: 8,
-                          children: [
-                            OutlinedButton.icon(
-                              onPressed: () => _pick(ImageSource.camera),
-                              icon: const Icon(Icons.camera_alt_outlined),
-                              label: const Text('Take photo'),
-                            ),
-                            OutlinedButton.icon(
-                              onPressed: () => _pick(ImageSource.gallery),
-                              icon: const Icon(Icons.photo_library_outlined),
-                              label: const Text('Choose photo'),
-                            ),
-                          ],
-                        ),
-                        if (_preview != null) ...[
-                          SizedBox(
-                            height: 200,
-                            width: double.infinity,
-                            child: Image.memory(_preview!, fit: BoxFit.contain),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              TextField(
+                                controller: _reference,
+                                decoration: const InputDecoration(
+                                  labelText: 'Reference number (optional)',
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: [
+                                  OutlinedButton.icon(
+                                    onPressed: () => _pick(ImageSource.camera),
+                                    icon: const Icon(Icons.camera_alt_outlined),
+                                    label: const Text('Take photo'),
+                                  ),
+                                  OutlinedButton.icon(
+                                    onPressed: () => _pick(ImageSource.gallery),
+                                    icon: const Icon(Icons.photo_library_outlined),
+                                    label: const Text('Choose photo'),
+                                  ),
+                                ],
+                              ),
+                              if (_preview != null) ...[
+                                const SizedBox(height: 12),
+                                ClipRRect(
+                                  borderRadius: BorderRadius.circular(10),
+                                  child: Container(
+                                    height: 200,
+                                    width: double.infinity,
+                                    padding: const EdgeInsets.all(8),
+                                    color: AppColors.photoPlaceholder,
+                                    child: Image.memory(_preview!, fit: BoxFit.contain),
+                                  ),
+                                ),
+                                Align(
+                                  alignment: Alignment.centerRight,
+                                  child: TextButton.icon(
+                                    onPressed: () => setState(() {
+                                      _photo = null;
+                                      _preview = null;
+                                      _uploaded = null;
+                                      _verified = false;
+                                    }),
+                                    icon: const Icon(Icons.delete_outline),
+                                    label: const Text('Remove photo'),
+                                  ),
+                                ),
+                              ],
+                              CheckboxListTile(
+                                contentPadding: EdgeInsets.zero,
+                                controlAffinity: ListTileControlAffinity.leading,
+                                value: _verified,
+                                onChanged: _photo == null
+                                    ? null
+                                    : (v) => setState(() => _verified = v ?? false),
+                                title: const Text('Verified in GCash Transactions'),
+                              ),
+                            ],
                           ),
-                          TextButton(
-                            onPressed: () => setState(() {
-                              _photo = null;
-                              _preview = null;
-                              _uploaded = null;
-                              _verified = false;
-                            }),
-                            child: const Text('Remove photo'),
-                          ),
-                        ],
-                        CheckboxListTile(
-                          contentPadding: EdgeInsets.zero,
-                          controlAffinity: ListTileControlAffinity.leading,
-                          value: _verified,
-                          onChanged: _photo == null
-                              ? null
-                              : (v) => setState(() => _verified = v ?? false),
-                          title: const Text('Verified in GCash Transactions'),
                         ),
                       ],
                     ],

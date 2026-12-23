@@ -33,9 +33,7 @@ class _EditProductDialogState extends State<EditProductDialog> {
   late final _threshold = TextEditingController(
     text: widget.product.lowStockKg.toString(),
   );
-  late final _weight = TextEditingController(
-    text: widget.product.avgKgPerPiece?.toString() ?? '',
-  );
+  late String _sellUnit = widget.product.sellUnit == 'pcs' ? 'pc' : widget.product.sellUnit;
   bool _saving = false;
   String? _error;
   XFile? _photo;
@@ -101,7 +99,6 @@ class _EditProductDialogState extends State<EditProductDialog> {
     _name.dispose();
     _price.dispose();
     _threshold.dispose();
-    _weight.dispose();
     super.dispose();
   }
 
@@ -139,9 +136,7 @@ class _EditProductDialogState extends State<EditProductDialog> {
         name: _name.text,
         pricePerKgCentavos: (double.parse(_price.text.trim()) * 100).round(),
         lowStockKg: double.parse(_threshold.text.trim()),
-        avgKgPerPiece: widget.product.isPieceBased
-            ? double.parse(_weight.text.trim())
-            : null,
+        sellUnit: _sellUnit,
         photoUrl: photoUrl,
         photoPublicId: photoPublicId,
         removePhoto: _removePhoto,
@@ -239,24 +234,23 @@ class _EditProductDialogState extends State<EditProductDialog> {
                         keyboardType: const TextInputType.numberWithOptions(
                           decimal: true,
                         ),
-                        decoration: const InputDecoration(
-                          labelText: 'Low stock threshold (kg)',
+                        decoration: InputDecoration(
+                          labelText: 'Low stock threshold (${_sellUnit == 'pc' ? 'pcs' : 'kg'})',
                         ),
                         validator: _number,
                       ),
-                      if (widget.product.isPieceBased) ...[
-                        const SizedBox(height: 10),
-                        TextFormField(
-                          controller: _weight,
-                          keyboardType: const TextInputType.numberWithOptions(
-                            decimal: true,
-                          ),
-                          decoration: const InputDecoration(
-                            labelText: 'Average weight per piece (kg)',
-                          ),
-                          validator: (value) => _number(value, positive: true),
-                        ),
-                      ],
+                      const SizedBox(height: 10),
+                      DropdownButtonFormField<String>(
+                        value: _sellUnit,
+                        decoration: const InputDecoration(labelText: 'Selling unit'),
+                        items: const [
+                          DropdownMenuItem(value: 'kg', child: Text('Kilogram (kg)')),
+                          DropdownMenuItem(value: 'pc', child: Text('Piece (pc)')),
+                        ],
+                        onChanged: _saving ? null : (value) {
+                          if (value != null) setState(() => _sellUnit = value);
+                        },
+                      ),
                       const SizedBox(height: 10),
                       if (_photoBytes != null)
                         Image.memory(
@@ -298,10 +292,6 @@ class _EditProductDialogState extends State<EditProductDialog> {
                           child: const Text('Remove picture'),
                         ),
                       const SizedBox(height: 10),
-                      Text(
-                        'Selling unit: ${widget.product.sellUnit}',
-                        style: const TextStyle(color: AppColors.textMuted),
-                      ),
                       const SizedBox(height: 6),
                       const Text(
                         'Catalog price changes apply to future stock receipts. Existing lot prices are unchanged.',

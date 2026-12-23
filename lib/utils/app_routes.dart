@@ -90,9 +90,12 @@ class AppRoutes {
           builder: (_) => HomeScreen(initialIndex: initialIndex),
         );
       case addInventory:
+        final supplierId = routeSettings.arguments;
         return MaterialPageRoute(
           settings: routeSettings,
-          builder: (_) => const AddInventoryScreen(),
+          builder: (_) => AddInventoryScreen(
+            initialSupplierId: supplierId is String ? supplierId : null,
+          ),
         );
       case inventory:
         final arguments = routeSettings.arguments;
@@ -130,6 +133,7 @@ class AppRoutes {
             initialRegistration: registration is LivePigRegistration
                 ? registration
                 : null,
+            initialSupplierId: registration is String ? registration : null,
           ),
         );
       case butcheredMeat:

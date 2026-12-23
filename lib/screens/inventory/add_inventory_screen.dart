@@ -8,7 +8,9 @@ import 'package:karnisiento/widgets/stock_source_card.dart';
 /// Screen offering the two traceable stock-entry workflows:
 /// Live Pig (Own Slaughter) and Already Butchered (Supplier).
 class AddInventoryScreen extends StatelessWidget {
-  const AddInventoryScreen({super.key});
+  const AddInventoryScreen({super.key, this.initialSupplierId});
+
+  final String? initialSupplierId;
 
   @override
   Widget build(BuildContext context) {
@@ -54,7 +56,11 @@ class AddInventoryScreen extends StatelessWidget {
               fallbackIcon: Icons.kitchen_rounded,
               title: 'Live Pig (Own Slaughter)',
               subtitle: 'Record live-pig purchase, slaughter expenses, meat-cut yields, and prices.',
-              onTap: () => Navigator.pushNamed(context, AppRoutes.livePig),
+              onTap: () => Navigator.pushNamed(
+                context,
+                AppRoutes.livePig,
+                arguments: initialSupplierId,
+              ),
             ),
             const SizedBox(height: AppSpacing.md),
             StockSourceCard(
@@ -63,7 +69,11 @@ class AddInventoryScreen extends StatelessWidget {
               title: 'Already Butchered (Supplier)',
               subtitle: 'Record ready-to-sell pork cuts delivered by external farms or wholesalers.',
               onTap: () =>
-                  Navigator.pushNamed(context, AppRoutes.butcheredMeat),
+                  Navigator.pushNamed(
+                    context,
+                    AppRoutes.butcheredMeat,
+                    arguments: initialSupplierId,
+                  ),
             ),
           ],
         ),

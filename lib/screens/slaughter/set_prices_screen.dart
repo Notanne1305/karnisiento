@@ -20,7 +20,6 @@ class SetPricesScreen extends StatefulWidget {
 class _SetPricesScreenState extends State<SetPricesScreen> {
   late final Stream<List<Product>> _productsStream;
   final Map<String, TextEditingController> _controllers = {};
-  final Map<String, TextEditingController> _averageControllers = {};
   final Map<String, GlobalKey> _cardKeys = {};
   final Map<String, String?> _errors = {};
   final Map<String, String> _previousPrices = {};
@@ -39,9 +38,6 @@ class _SetPricesScreenState extends State<SetPricesScreen> {
   @override
   void dispose() {
     for (final controller in _controllers.values) {
-      controller.dispose();
-    }
-    for (final controller in _averageControllers.values) {
       controller.dispose();
     }
     super.dispose();
@@ -63,26 +59,12 @@ class _SetPricesScreenState extends State<SetPricesScreen> {
     ),
   );
 
-  TextEditingController _averageController(Product product) =>
-      _averageControllers.putIfAbsent(
-        product.id,
-        () => TextEditingController(
-          text: product.avgKgPerPiece?.toString() ?? '',
-        ),
-      );
-
   double _weightKgFor(Product product, LivePigDraftProvider draft) {
     final quantity =
         double.tryParse(draft.yieldInputs[product.id]?.trim() ?? '') ?? 0;
     if (!product.isPieceBased) return quantity;
-    final average =
-        double.tryParse(_averageController(product).text.trim()) ?? 0;
-    if (!average.isFinite || average <= 0) return 0;
-    return PricingService.weightInKg(
-      quantity: quantity,
-      sellUnit: product.sellUnit,
-      avgKgPerPiece: average,
-    );
+    return (draft.pieceWeightInputs[product.id] ?? const <String>[])
+        .fold<double>(0, (sum, value) => sum + (double.tryParse(value.trim()) ?? 0));
   }
 
   List<Product> _weighedProducts(
@@ -185,19 +167,6 @@ class _SetPricesScreenState extends State<SetPricesScreen> {
       );
       return;
     }
-    final missingAverage = weighed.where((product) {
-      if (!product.isPieceBased) return false;
-      final average = double.tryParse(_averageController(product).text.trim());
-      return average == null || !average.isFinite || average <= 0;
-    }).toList();
-    if (missingAverage.isNotEmpty) {
-      setState(() => _expandedProductId = missingAverage.first.id);
-      _showMessage(
-        'Enter an average weight per piece for: ${missingAverage.map((product) => product.name).join(', ')}',
-      );
-      return;
-    }
-
     final purchaseCost =
         LivePigDraftProvider.parseCentavos(draft.purchaseCostInput) ?? 0;
     final fees =
@@ -284,8 +253,12 @@ class _SetPricesScreenState extends State<SetPricesScreen> {
           unit: weighed[index].sellUnit,
           pricePerKgCentavos: parts[index].pricePerKgCentavos,
           avgKgPerPiece: weighed[index].isPieceBased
-              ? double.parse(_averageController(weighed[index]).text.trim())
+              ? parts[index].weightKg / (double.tryParse(draft.yieldInputs[weighed[index].id]?.trim() ?? '') ?? 1)
               : null,
+          pieceWeightsKg: weighed[index].isPieceBased
+              ? (draft.pieceWeightInputs[weighed[index].id] ?? const <String>[])
+                    .map((value) => double.parse(value.trim())).toList()
+              : const <double>[],
           costBasisPerKgCentavos: parts[index].weightKg > 0
               ? (allocations[index] / parts[index].weightKg).round()
               : 0,
@@ -424,10 +397,6 @@ class _SetPricesScreenState extends State<SetPricesScreen> {
                             child: _PriceCard(
                               product: product,
                               weightKg: _weightKgFor(product, draft),
-                              averageController: product.isPieceBased
-                                  ? _averageController(product)
-                                  : null,
-                              onAverageChanged: (_) => setState(() {}),
                               draft: draft,
                               expanded: _expandedProductId == product.id,
                               controller: _controller(product, draft),
@@ -508,8 +477,6 @@ class _PriceCard extends StatelessWidget {
   const _PriceCard({
     required this.product,
     required this.weightKg,
-    required this.averageController,
-    required this.onAverageChanged,
     required this.draft,
     required this.expanded,
     required this.controller,
@@ -522,8 +489,6 @@ class _PriceCard extends StatelessWidget {
 
   final Product product;
   final double weightKg;
-  final TextEditingController? averageController;
-  final ValueChanged<String> onAverageChanged;
   final LivePigDraftProvider draft;
   final bool expanded;
   final TextEditingController controller;
@@ -622,19 +587,6 @@ class _PriceCard extends StatelessWidget {
                             onSubmitted: (_) => onDone(),
                             onChanged: onChanged,
                           ),
-                          if (averageController != null) ...[
-                            const SizedBox(height: 10),
-                            AppTextField(
-                              label: 'Average weight per piece (kg)',
-                              controller: averageController!,
-                              keyboardType:
-                                  const TextInputType.numberWithOptions(
-                                    decimal: true,
-                                  ),
-                              inputFormatters: [DecimalTextInputFormatter()],
-                              onChanged: onAverageChanged,
-                            ),
-                          ],
                           if (product.lastPricePerKgCentavos != null)
                             Padding(
                               padding: const EdgeInsets.only(top: 8),

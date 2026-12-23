@@ -1,6 +1,7 @@
+import 'dart:typed_data';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:karnisiento/services/cloudinary_service.dart';
@@ -31,6 +32,7 @@ class _PosScreenState extends State<PosScreen> {
   final _quantities = <String, double>{};
   final _quantityControllers = <String, TextEditingController>{};
   final _manualPrices = <String, TextEditingController>{};
+  final _selectedPieceIndices = <String, Map<String, Set<int>>>{};
   DateTime _dueDate = DateUtils.dateOnly(
     DateTime.now().add(const Duration(days: 7)),
   );
@@ -106,12 +108,100 @@ class _PosScreenState extends State<PosScreen> {
     Product product,
     double quantity,
     List<InventoryBatch> batches,
-  ) => fifoSaleItems(
-    product: product,
-    lots: batches,
-    quantity: quantity,
-    fallbackPricePerKg: _fallbackPrice(product),
-  );
+  ) {
+    if (!product.isPieceBased) {
+      return fifoSaleItems(
+        product: product,
+        lots: batches,
+        quantity: quantity,
+        fallbackPricePerKg: _fallbackPrice(product),
+      );
+    }
+    final selections = _selectedPieceIndices[product.id] ?? const <String, Set<int>>{};
+    final selectedCount = selections.values.fold<int>(0, (sum, indices) => sum + indices.length);
+    if (selectedCount != quantity.toInt() || selectedCount == 0) {
+      throw StateError('Choose the pieces you want for ${product.name}.');
+    }
+    final items = <sales_model.TransactionItem>[];
+    for (final lot in fifoLotsForProduct(product.id, batches)) {
+      final selectedIndices = selections[lot.id];
+      if (selectedIndices == null || selectedIndices.isEmpty) continue;
+      final indices = selectedIndices.toList()..sort();
+      final availableWeights = _availablePieceWeights(
+        lot,
+        fallbackAvgKg: product.avgKgPerPiece,
+      );
+      if (indices.any((index) => index < 0 || index >= availableWeights.length)) {
+        throw StateError('Piece availability changed. Choose the pieces again.');
+      }
+      final weights = indices.map((index) => availableWeights[index]).toList();
+      final price = (lot.pricePerKgCentavos ?? 0) > 0
+          ? lot.pricePerKgCentavos!
+          : _fallbackPrice(product);
+      if (price <= 0) throw StateError('Set a selling price for ${product.name}.');
+      items.add(sales_model.TransactionItem(
+        productId: product.id,
+        productName: product.name,
+        sellUnit: product.sellUnit,
+        quantity: indices.length.toDouble(),
+        estimatedWeightKg: weights.fold<double>(0, (sum, weight) => sum + weight),
+        pricePerKgCentavos: price,
+        lotId: lot.id,
+        costBasisPerKgCentavos: lot.costBasisPerKgCentavos,
+        pieceIndexes: indices,
+        pieceWeightsKg: weights,
+      ));
+    }
+    if (items.fold<int>(0, (sum, item) => sum + item.quantity.toInt()) != selectedCount) {
+      throw StateError('Piece availability changed. Choose the pieces again.');
+    }
+    return items;
+  }
+
+  int _saleTotalCentavos(
+    List<Product> products,
+    List<InventoryBatch> batches,
+  ) {
+    var total = 0;
+    for (final product in products) {
+      final quantity =
+          double.tryParse(_quantityController(product).text.trim()) ?? 0;
+      if (!quantity.isFinite || quantity <= 0) continue;
+      if (!product.isPieceBased) {
+        try {
+          total += _saleItems(product, quantity, batches).fold<int>(
+            0,
+            (sum, item) => sum + item.lineTotalCentavos,
+          );
+        } catch (_) {}
+        continue;
+      }
+
+      final selectedByLot =
+          _selectedPieceIndices[product.id] ?? const <String, Set<int>>{};
+      final selectedWeightByLot = <String, double>{};
+      for (final piece in _pieceOptions(product, batches)) {
+        if (selectedByLot[piece.lotId]?.contains(piece.index) ?? false) {
+          selectedWeightByLot.update(
+            piece.lotId,
+            (weight) => weight + piece.weightKg,
+            ifAbsent: () => piece.weightKg,
+          );
+        }
+      }
+      final lots = {
+        for (final lot in fifoLotsForProduct(product.id, batches)) lot.id: lot,
+      };
+      for (final entry in selectedWeightByLot.entries) {
+        final lot = lots[entry.key];
+        final price = (lot?.pricePerKgCentavos ?? 0) > 0
+            ? lot!.pricePerKgCentavos!
+            : _fallbackPrice(product);
+        total += (entry.value * price).round();
+      }
+    }
+    return total;
+  }
 
   int _moneyInCentavos(String value) {
     final parsed = double.tryParse(value.trim());
@@ -268,10 +358,53 @@ class _PosScreenState extends State<PosScreen> {
         (total, batch) => total + batch.remainingQuantity,
       );
     }
-    return productBatches.fold(
-      0,
-      (total, batch) => total + batch.remainingQuantity.floor(),
-    );
+    return _pieceOptions(product, productBatches.toList()).length.toDouble();
+  }
+
+  List<double> _availablePieceWeights(
+    InventoryBatch lot, {
+    double? fallbackAvgKg,
+  }) {
+    final count = lot.remainingQuantity.floor();
+    final remainingWeights = lot.remainingPieceWeightsKg;
+    if (remainingWeights.isNotEmpty) {
+      return remainingWeights.take(count).toList();
+    }
+    if (lot.pieceWeightsKg.isNotEmpty) {
+      return lot.pieceWeightsKg.take(count).toList();
+    }
+    final average = lot.avgKgPerPiece ?? fallbackAvgKg;
+    if (average != null && average.isFinite && average > 0) {
+      return List<double>.filled(count, average);
+    }
+    return const [];
+  }
+
+  List<_PieceOption> _pieceOptions(Product product, List<InventoryBatch> batches) {
+    var number = 0;
+    final options = <_PieceOption>[];
+    for (final lot in fifoLotsForProduct(product.id, batches)) {
+      final weights = _availablePieceWeights(
+        lot,
+        fallbackAvgKg: product.avgKgPerPiece,
+      );
+      for (var index = 0; index < weights.length; index++) {
+        options.add(_PieceOption(
+          lotId: lot.id,
+          index: index,
+          number: ++number,
+          weightKg: weights[index],
+        ));
+      }
+    }
+    return options;
+  }
+
+  double _selectedPieceWeight(Product product, List<InventoryBatch> batches) {
+    final selectedByLot = _selectedPieceIndices[product.id] ?? const <String, Set<int>>{};
+    return _pieceOptions(product, batches).where((option) =>
+      selectedByLot[option.lotId]?.contains(option.index) ?? false,
+    ).fold<double>(0, (sum, option) => sum + option.weightKg);
   }
 
   Future<void> _chooseCustomer() async {
@@ -334,18 +467,7 @@ class _PosScreenState extends State<PosScreen> {
         final selected = products
             .where((p) => _selected.contains(p.id))
             .toList();
-        var total = 0;
-        for (final p in selected) {
-          final q = double.tryParse(_quantityController(p).text) ?? 0;
-          if (q > 0 && q.isFinite) {
-            try {
-              total += _saleItems(p, q, batches).fold<int>(
-                0,
-                (totalPrice, item) => totalPrice + item.lineTotalCentavos,
-              );
-            } catch (_) {}
-          }
-        }
+        final total = _saleTotalCentavos(selected, batches);
         final parsedPaid = double.tryParse(_paidController.text.trim());
         final received =
             parsedPaid != null && parsedPaid.isFinite && parsedPaid >= 0
@@ -361,18 +483,7 @@ class _PosScreenState extends State<PosScreen> {
             : 0;
         void refreshSuggestedAmount() {
           if (_receivedEdited) return;
-          var suggested = 0;
-          for (final p in selected) {
-            final q = double.tryParse(_quantityController(p).text) ?? 0;
-            if (q > 0 && q.isFinite) {
-              try {
-                suggested += _saleItems(p, q, batches).fold<int>(
-                  0,
-                  (totalPrice, item) => totalPrice + item.lineTotalCentavos,
-                );
-              } catch (_) {}
-            }
-          }
+          final suggested = _saleTotalCentavos(selected, batches);
           _paidController.text = (suggested / 100).toStringAsFixed(2);
         }
 
@@ -389,7 +500,9 @@ class _PosScreenState extends State<PosScreen> {
                   q > _availableQuantity(p, batches) ||
                   (p.isPieceBased && q % 1 != 0) ||
                   _sellingPrice(p, batches) <= 0) {
-                _showMessage('Enter a valid quantity for ${p.name}.');
+                _showMessage(p.isPieceBased && q <= 0
+                    ? 'Choose at least one piece of ${p.name}.'
+                    : 'Enter a valid quantity for ${p.name}.');
                 return;
               }
               try {
@@ -553,14 +666,14 @@ class _PosScreenState extends State<PosScreen> {
                                               _selected.remove(p.id);
                                               _quantityController(p).clear();
                                               _quantities.remove(p.id);
+                                              _selectedPieceIndices.remove(p.id);
                                             } else {
                                               _selected.add(p.id);
-                                              final initial = stock < 1
-                                                  ? stock
-                                                  : 1.0;
-                                              _quantityController(p)
-                                                  .text = initial
-                                                  .toString();
+                                              final initial = p.isPieceBased
+                                                  ? 0.0
+                                                  : stock < 1 ? stock : 1.0;
+                                              _quantityController(p).text = initial == 0
+                                                  ? '' : initial.toString();
                                               _quantities[p.id] = initial;
                                             }
                                           }),
@@ -585,47 +698,116 @@ class _PosScreenState extends State<PosScreen> {
                                           name: p.name,
                                         ),
                                         const SizedBox(width: 10),
-                                        Expanded(child: Text(p.name)),
-                                        Text(
-                                          '${formatPeso(_sellingPrice(p, batches))}/kg',
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                            children: [
+                                              Text(p.name, style: const TextStyle(fontWeight: FontWeight.w700)),
+                                              const SizedBox(height: 2),
+                                              Text(
+                                                '${formatPeso(_sellingPrice(p, batches))}/kg',
+                                                style: const TextStyle(color: AppColors.textMuted, fontSize: 12),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        IconButton(
+                                          tooltip: 'Discard ${p.name}',
+                                          visualDensity: VisualDensity.compact,
+                                          onPressed: _saving ? null : () {
+                                            setState(() {
+                                              _selected.remove(p.id);
+                                              _quantities.remove(p.id);
+                                              _quantityController(p).clear();
+                                              _selectedPieceIndices.remove(p.id);
+                                            });
+                                            refreshSuggestedAmount();
+                                          },
+                                          icon: const Icon(Icons.close),
                                         ),
                                       ],
                                     ),
-                                    TextField(
-                                      controller: _quantityController(p),
-                                      keyboardType:
-                                          TextInputType.numberWithOptions(
-                                            decimal: !p.isPieceBased,
-                                          ),
-                                      inputFormatters: p.isPieceBased
-                                          ? [
-                                              FilteringTextInputFormatter
-                                                  .digitsOnly,
-                                            ]
-                                          : null,
-                                      decoration: InputDecoration(
-                                        labelText: 'Quantity (${p.sellUnit})',
-                                      ),
-                                      onChanged: (v) {
-                                        _onQuantityChanged(p, v);
-                                        refreshSuggestedAmount();
-                                      },
+                                    const SizedBox(height: 14),
+                                    Padding(
+                                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                                      child: p.isPieceBased
+                                          ? Column(
+                                              crossAxisAlignment: CrossAxisAlignment.start,
+                                              children: [
+                                                Text(
+                                                  'Choose pieces · ${_quantityController(p).text.isEmpty ? 0 : int.tryParse(_quantityController(p).text) ?? 0} selected',
+                                                  style: const TextStyle(fontWeight: FontWeight.w700),
+                                                ),
+                                                const SizedBox(height: 8),
+                                                Wrap(
+                                                  spacing: 8,
+                                                  runSpacing: 8,
+                                                  children: [
+                                                    for (final option in _pieceOptions(p, batches))
+                                                      ChoiceChip(
+                                                        label: Text('${p.name} ${option.number} · ${option.weightKg.toStringAsFixed(2)} kg'),
+                                                        selected: _selectedPieceIndices[p.id]?[option.lotId]?.contains(option.index) ?? false,
+                                                        selectedColor: AppColors.primary,
+                                                        labelStyle: TextStyle(
+                                                          color: (_selectedPieceIndices[p.id]?[option.lotId]?.contains(option.index) ?? false)
+                                                              ? AppColors.onPrimary
+                                                              : AppColors.text,
+                                                        ),
+                                                        onSelected: _saving ? null : (selectedPiece) {
+                                                          setState(() {
+                                                            final byLot = _selectedPieceIndices.putIfAbsent(p.id, () => {});
+                                                            final indices = byLot.putIfAbsent(option.lotId, () => <int>{});
+                                                            if (selectedPiece) {
+                                                              indices.add(option.index);
+                                                            } else {
+                                                              indices.remove(option.index);
+                                                            }
+                                                            if (indices.isEmpty) byLot.remove(option.lotId);
+                                                            final count = byLot.values.fold<int>(0, (sum, values) => sum + values.length);
+                                                            _quantities[p.id] = count.toDouble();
+                                                            _quantityController(p).text = count == 0 ? '' : '$count';
+                                                          });
+                                                          refreshSuggestedAmount();
+                                                        },
+                                                      ),
+                                                  ],
+                                                ),
+                                                if (_pieceOptions(p, batches).isEmpty)
+                                                  const Padding(
+                                                    padding: EdgeInsets.only(top: 6),
+                                                    child: Text('No individually weighed pieces are available.'),
+                                                  ),
+                                              ],
+                                            )
+                                          : TextField(
+                                              controller: _quantityController(p),
+                                              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                              inputFormatters: [DecimalTextInputFormatter()],
+                                              decoration: InputDecoration(labelText: 'Quantity (${p.sellUnit})'),
+                                              onChanged: (v) {
+                                                _onQuantityChanged(p, v);
+                                                refreshSuggestedAmount();
+                                              },
+                                            ),
                                     ),
-                                    for (final allocation in fifoPreview(
-                                      p.id,
-                                      batches,
-                                      double.tryParse(
-                                            _quantityController(p).text,
-                                          ) ??
-                                          0,
-                                      pieces: p.isPieceBased,
-                                    ))
-                                      Text(
-                                        'Batch ${allocation.lot.batchId ?? allocation.lot.referenceId ?? allocation.lot.id} · ${allocation.quantity.toStringAsFixed(allocation.quantity % 1 == 0 ? 0 : 2)} ${p.sellUnit} · ${formatPeso((allocation.lot.pricePerKgCentavos ?? 0) > 0 ? allocation.lot.pricePerKgCentavos! : _fallbackPrice(p))}/kg',
-                                        style: const TextStyle(
-                                          color: AppColors.textMuted,
+                                    if (p.isPieceBased && (_quantities[p.id] ?? 0) > 0)
+                                      Padding(
+                                        padding: const EdgeInsets.only(top: 8),
+                                        child: Text(
+                                          'Selected weight: ${_selectedPieceWeight(p, batches).toStringAsFixed(2)} kg',
+                                          style: const TextStyle(color: AppColors.textMuted),
                                         ),
-                                      ),
+                                      )
+                                    else if (!p.isPieceBased)
+                                      for (final allocation in fifoPreview(
+                                        p.id,
+                                        batches,
+                                        double.tryParse(_quantityController(p).text) ?? 0,
+                                      ))
+                                        Text(
+                                          'Batch ${allocation.lot.batchId ?? allocation.lot.referenceId ?? allocation.lot.id} · ${allocation.quantity.toStringAsFixed(2)} kg · ${formatPeso((allocation.lot.pricePerKgCentavos ?? 0) > 0 ? allocation.lot.pricePerKgCentavos! : _fallbackPrice(p))}/kg',
+                                          style: const TextStyle(color: AppColors.textMuted),
+                                        ),
                                     if (_databasePrice(p, batches) <= 0) ...[
                                       const SizedBox(height: 8),
                                       TextField(
@@ -683,6 +865,43 @@ class _PosScreenState extends State<PosScreen> {
                                       ),
                                   ],
                                 ),
+                                const SizedBox(height: 14),
+                                Container(
+                                  width: double.infinity,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                    vertical: 12,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: AppColors.primary.withValues(
+                                      alpha: 0.07,
+                                    ),
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      const Expanded(
+                                        child: Text(
+                                          'Total due',
+                                          style: TextStyle(
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                      ),
+                                      Text(
+                                        formatPeso(total),
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .titleLarge
+                                            ?.copyWith(
+                                              color: AppColors.primary,
+                                              fontWeight: FontWeight.w800,
+                                            ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
                                 TextField(
                                   controller: _paidController,
                                   keyboardType:
@@ -697,90 +916,90 @@ class _PosScreenState extends State<PosScreen> {
                                   ),
                                 ),
                                 const SizedBox(height: 10),
-                                Text('Total due: ${formatPeso(total)}'),
                                 if (_method == 'Cash')
                                   Text('Change: ${formatPeso(change)}'),
                                 if (_method == 'GCash') ...[
                                   const SizedBox(height: 12),
-                                  TextField(
-                                    controller: _referenceController,
-                                    decoration: const InputDecoration(
-                                      labelText:
-                                          'GCash reference number (optional)',
-                                    ),
-                                  ),
-                                  const SizedBox(height: 8),
-                                  Wrap(
-                                    spacing: 8,
-                                    children: [
-                                      OutlinedButton.icon(
-                                        onPressed: () => _pickPaymentPhoto(
-                                          ImageSource.camera,
-                                        ),
-                                        icon: const Icon(
-                                          Icons.camera_alt_outlined,
-                                        ),
-                                        label: const Text('Take photo'),
-                                      ),
-                                      OutlinedButton.icon(
-                                        onPressed: () => _pickPaymentPhoto(
-                                          ImageSource.gallery,
-                                        ),
-                                        icon: const Icon(
-                                          Icons.photo_library_outlined,
-                                        ),
-                                        label: const Text('Choose photo'),
-                                      ),
-                                    ],
-                                  ),
-                                  if (_paymentPhotoBytes != null) ...[
-                                    const SizedBox(height: 12),
-                                    ClipRRect(
+                                  Container(
+                                    width: double.infinity,
+                                    padding: const EdgeInsets.all(12),
+                                    decoration: BoxDecoration(
+                                      color: AppColors.surfaceSubtle,
                                       borderRadius: BorderRadius.circular(12),
-                                      child: Container(
-                                        width: double.infinity,
-                                        height: 220,
-                                        color: AppColors.photoPlaceholder,
-                                        child: Image.memory(
-                                          _paymentPhotoBytes!,
-                                          fit: BoxFit.contain,
-                                          errorBuilder: (_, _, _) =>
-                                              const Center(
-                                                child: Text(
-                                                  'Could not preview this photo.',
+                                      border: Border.all(color: AppColors.border),
+                                    ),
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        TextField(
+                                          controller: _referenceController,
+                                          decoration: const InputDecoration(
+                                            labelText: 'GCash reference number (optional)',
+                                          ),
+                                        ),
+                                        const SizedBox(height: 12),
+                                        Wrap(
+                                          spacing: 8,
+                                          runSpacing: 8,
+                                          children: [
+                                            OutlinedButton.icon(
+                                              onPressed: () => _pickPaymentPhoto(ImageSource.camera),
+                                              icon: const Icon(Icons.camera_alt_outlined),
+                                              label: const Text('Take photo'),
+                                            ),
+                                            OutlinedButton.icon(
+                                              onPressed: () => _pickPaymentPhoto(ImageSource.gallery),
+                                              icon: const Icon(Icons.photo_library_outlined),
+                                              label: const Text('Choose photo'),
+                                            ),
+                                          ],
+                                        ),
+                                        if (_paymentPhotoBytes != null) ...[
+                                          const SizedBox(height: 12),
+                                          ClipRRect(
+                                            borderRadius: BorderRadius.circular(10),
+                                            child: Container(
+                                              width: double.infinity,
+                                              height: 200,
+                                              color: AppColors.photoPlaceholder,
+                                              padding: const EdgeInsets.all(8),
+                                              child: Image.memory(
+                                                _paymentPhotoBytes!,
+                                                fit: BoxFit.contain,
+                                                errorBuilder: (_, _, _) => const Center(
+                                                  child: Text('Could not preview this photo.'),
                                                 ),
                                               ),
-                                        ),
-                                      ),
-                                    ),
-                                    TextButton.icon(
-                                      onPressed: () => setState(() {
-                                        _paymentPhoto = null;
-                                        _paymentPhotoBytes = null;
-                                        _uploadedPhotoUrl = null;
-                                        _gcashVerified = false;
-                                      }),
-                                      icon: const Icon(Icons.delete_outline),
-                                      label: const Text('Remove photo'),
-                                    ),
-                                  ],
-                                  CheckboxListTile(
-                                    contentPadding: EdgeInsets.zero,
-                                    value: _gcashVerified,
-                                    onChanged: _paymentPhoto == null
-                                        ? null
-                                        : (value) => setState(
-                                            () =>
-                                                _gcashVerified = value ?? false,
+                                            ),
                                           ),
-                                    title: const Text(
-                                      'I verified the payment in GCash Transactions',
+                                          Align(
+                                            alignment: Alignment.centerRight,
+                                            child: TextButton.icon(
+                                              onPressed: () => setState(() {
+                                                _paymentPhoto = null;
+                                                _paymentPhotoBytes = null;
+                                                _uploadedPhotoUrl = null;
+                                                _gcashVerified = false;
+                                              }),
+                                              icon: const Icon(Icons.delete_outline),
+                                              label: const Text('Remove photo'),
+                                            ),
+                                          ),
+                                        ],
+                                        CheckboxListTile(
+                                          contentPadding: EdgeInsets.zero,
+                                          value: _gcashVerified,
+                                          onChanged: _paymentPhoto == null
+                                              ? null
+                                              : (value) => setState(() => _gcashVerified = value ?? false),
+                                          title: const Text('I verified the payment in GCash Transactions'),
+                                          controlAffinity: ListTileControlAffinity.leading,
+                                        ),
+                                        const Text(
+                                          'Check the actual transaction in your GCash account. A photo alone does not confirm payment.',
+                                        ),
+                                      ],
                                     ),
-                                    controlAffinity:
-                                        ListTileControlAffinity.leading,
-                                  ),
-                                  const Text(
-                                    'Check the actual transaction in your GCash account. A photo alone does not confirm payment.',
                                   ),
                                 ],
                                 if (paid < total) ...[
@@ -827,7 +1046,9 @@ class _PosScreenState extends State<PosScreen> {
                                 const Divider(),
                                 for (final p in selected)
                                   Text(
-                                    '${p.name}: ${_quantityController(p).text} ${p.sellUnit}',
+                                    p.isPieceBased
+                                        ? '${p.name}: ${_quantityController(p).text} pcs · ${_selectedPieceWeight(p, batches).toStringAsFixed(2)} kg'
+                                        : '${p.name}: ${_quantityController(p).text} ${p.sellUnit}',
                                   ),
                                 Text(
                                   'Total: ${formatPeso(total)}',
@@ -1033,4 +1254,18 @@ class _PosProductCard extends StatelessWidget {
       ),
     );
   }
+}
+
+class _PieceOption {
+  const _PieceOption({
+    required this.lotId,
+    required this.index,
+    required this.number,
+    required this.weightKg,
+  });
+
+  final String lotId;
+  final int index;
+  final int number;
+  final double weightKg;
 }

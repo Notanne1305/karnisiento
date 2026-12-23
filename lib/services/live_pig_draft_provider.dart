@@ -37,6 +37,7 @@ class LivePigDraftProvider extends ChangeNotifier with WidgetsBindingObserver {
   String slaughterFeesInput = '';
   String totalBatchCostInput = '';
   final Map<String, String> yieldInputs = {};
+  final Map<String, List<String>> pieceWeightInputs = {};
   final Map<String, String> priceInputs = {};
   final Map<String, bool> notForSale = {};
   XFile? photoFile;
@@ -144,6 +145,15 @@ class LivePigDraftProvider extends ChangeNotifier with WidgetsBindingObserver {
       if (entry.key.startsWith('yield:')) {
         yieldInputs[entry.key.substring('yield:'.length)] = entry.value;
       }
+      if (entry.key.startsWith('pieceWeight:')) {
+        final parts = entry.key.substring('pieceWeight:'.length).split(':');
+        final index = parts.length == 2 ? int.tryParse(parts[1]) : null;
+        if (index != null && index >= 0) {
+          final weights = pieceWeightInputs.putIfAbsent(parts[0], () => []);
+          while (weights.length <= index) { weights.add(''); }
+          weights[index] = entry.value;
+        }
+      }
       if (entry.key.startsWith('price:')) {
         priceInputs[entry.key.substring('price:'.length)] = entry.value;
       }
@@ -185,6 +195,7 @@ class LivePigDraftProvider extends ChangeNotifier with WidgetsBindingObserver {
     slaughterFeesInput = '';
     totalBatchCostInput = '';
     yieldInputs.clear();
+    pieceWeightInputs.clear();
     priceInputs.clear();
     notForSale.clear();
     photoFile = null;
@@ -247,11 +258,23 @@ class LivePigDraftProvider extends ChangeNotifier with WidgetsBindingObserver {
 
   void setYield(String productId, String value) {
     yieldInputs[productId] = value;
+    final count = int.tryParse(value.trim()) ?? 0;
+    final weights = pieceWeightInputs.putIfAbsent(productId, () => []);
+    while (weights.length < count) { weights.add(''); }
+    while (weights.length > count) { weights.removeLast(); }
+    notifyListeners();
+  }
+
+  void setPieceWeight(String productId, int index, String value) {
+    final weights = pieceWeightInputs.putIfAbsent(productId, () => []);
+    while (weights.length <= index) { weights.add(''); }
+    weights[index] = value;
     notifyListeners();
   }
 
   void removeYield(String productId) {
     yieldInputs.remove(productId);
+    pieceWeightInputs.remove(productId);
     priceInputs.remove(productId);
     notForSale.remove(productId);
     notifyListeners();
@@ -362,6 +385,9 @@ class LivePigDraftProvider extends ChangeNotifier with WidgetsBindingObserver {
       'photoLocalPath': photoNeedsUpload ? photoFile?.path ?? '' : '',
       for (final entry in yieldInputs.entries)
         'yield:${entry.key}': entry.value,
+      for (final entry in pieceWeightInputs.entries)
+        for (var index = 0; index < entry.value.length; index++)
+          'pieceWeight:${entry.key}:$index': entry.value[index],
       for (final entry in priceInputs.entries)
         'price:${entry.key}': entry.value,
       for (final entry in notForSale.entries)

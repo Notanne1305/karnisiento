@@ -69,16 +69,17 @@ class _ProductsScreenState extends State<ProductsScreen> {
       if (saved == true) _message('Product updated.');
       return;
     }
-    if (action == _ProductAction.delete) {
-      final confirmed = await TypedConfirmationDialog.show(
-        context,
-        title: 'Permanently delete product?',
-        message: 'Products linked to stock or sales cannot be deleted. You can archive them instead.',
-        confirmLabel: 'Delete',
-        acceptedValues: [product.name, product.id],
-      );
-      if (!confirmed || !mounted) return;
-    }
+    final deleting = action == _ProductAction.delete;
+    final confirmed = await TypedConfirmationDialog.show(
+      context,
+      title: deleting ? 'Permanently delete product?' : 'Archive product?',
+      message: deleting
+          ? 'Products linked to stock or sales cannot be deleted. Type the product name or ID to confirm.'
+          : 'The product can be restored later. Type the product name or ID to confirm.',
+      confirmLabel: deleting ? 'Delete permanently' : 'Archive',
+      acceptedValues: [product.name, product.id],
+    );
+    if (!confirmed || !mounted) return;
     setState(() => _busy = true);
     try {
       switch (action) {
@@ -109,20 +110,18 @@ class _ProductsScreenState extends State<ProductsScreen> {
       stream: _batches,
       builder: (context, batchSnapshot) => Scaffold(
         appBar: const KarniAppBar(title: 'Products'),
-        floatingActionButton: FloatingActionButton.extended(
-          backgroundColor: AppColors.primary,
-          foregroundColor: AppColors.onPrimary,
+        floatingActionButton: AddFab(
+          tooltip: 'Add product',
+          heroTag: 'products-add-fab',
           onPressed: activeSnapshot.hasData && !_busy
               ? () => _add(activeSnapshot.data!)
               : null,
-          icon: const Icon(Icons.add),
-          label: const Text('Add Product'),
         ),
         body: SafeArea(
           child: Column(
             children: [
               Padding(
-                padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 10),
                 child: TextField(
                   decoration: const InputDecoration(
                     hintText: 'Search products',
@@ -170,9 +169,9 @@ class _ProductsScreenState extends State<ProductsScreen> {
       );
     }
     return ListView.separated(
-      padding: const EdgeInsets.fromLTRB(14, 8, 14, 90),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 90),
       itemCount: filtered.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 10),
+      separatorBuilder: (_, _) => const SizedBox(height: 12),
       itemBuilder: (context, index) {
         final product = filtered[index];
         return SectionCard(
@@ -189,7 +188,7 @@ class _ProductsScreenState extends State<ProductsScreen> {
               style: const TextStyle(fontWeight: FontWeight.w700),
             ),
             subtitle: Text(
-              '₱${(fifoCurrentPrice(product, batches) / 100).toStringAsFixed(2)} / kg · ${product.sellUnit}',
+              '₱${(fifoCurrentPrice(product, batches) / 100).toStringAsFixed(2)} per kg · Sold by ${product.isPieceBased ? 'piece' : 'kg'}',
               style: const TextStyle(color: AppColors.textMuted),
             ),
             trailing: PopupMenuButton<_ProductAction>(

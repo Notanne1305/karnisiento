@@ -48,9 +48,10 @@ class DefaultParts {
   /// The default part with [name] (case-insensitive), or `null` when there is
   /// none.
   static DefaultPart? byName(String name) {
+    final normalizedName = _normalizeName(name);
     try {
       return all.firstWhere(
-        (part) => part.name.trim().toLowerCase() == name.trim().toLowerCase(),
+        (part) => _normalizeName(part.name) == normalizedName,
       );
     } on StateError {
       return null;
@@ -63,4 +64,7 @@ class DefaultParts {
   /// Bundled asset path for [name], or `null` when [name] is not a default
   /// part.
   static String? assetImagePathForName(String name) => byName(name)?.assetImagePath;
+
+  static String _normalizeName(String value) =>
+      value.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
 }

@@ -29,6 +29,8 @@ class AddProductDialog extends StatefulWidget {
 class _AddProductDialogState extends State<AddProductDialog> {
   final _formKey = GlobalKey<FormState>();
   final _nameController = TextEditingController();
+  final _thresholdController = TextEditingController(text: '5');
+  String _sellUnit = 'kg';
   XFile? _photoFile;
   Uint8List? _photoBytes;
   String? _photoUrl;
@@ -41,6 +43,7 @@ class _AddProductDialogState extends State<AddProductDialog> {
   @override
   void dispose() {
     _nameController.dispose();
+    _thresholdController.dispose();
     super.dispose();
   }
 
@@ -59,7 +62,8 @@ class _AddProductDialogState extends State<AddProductDialog> {
         name: _nameController.text.trim(),
         pricePerKgCentavos: 0,
         costCentavos: 0,
-        sellUnit: 'kg',
+        sellUnit: _sellUnit,
+        lowStockKg: double.parse(_thresholdController.text.trim()),
         photoUrl: _photoUrl,
         photoPublicId: _photoPublicId,
       );
@@ -257,6 +261,37 @@ class _AddProductDialogState extends State<AddProductDialog> {
                             return 'This product is already in the list.';
                           }
                           return null;
+                        },
+                      ),
+                      const SizedBox(height: 10),
+                      DropdownButtonFormField<String>(
+                        value: _sellUnit,
+                        decoration: const InputDecoration(labelText: 'Selling unit'),
+                        items: const [
+                          DropdownMenuItem(value: 'kg', child: Text('Kilogram (kg)')),
+                          DropdownMenuItem(value: 'pc', child: Text('Piece (pc)')),
+                        ],
+                        onChanged: _saving ? null : (value) {
+                          if (value == null) return;
+                          setState(() {
+                            _sellUnit = value;
+                            _thresholdController.text = value == 'pc' ? '2' : '5';
+                          });
+                        },
+                      ),
+                      const SizedBox(height: 10),
+                      TextFormField(
+                        controller: _thresholdController,
+                        enabled: !_saving,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        inputFormatters: [DecimalTextInputFormatter()],
+                        decoration: InputDecoration(
+                          labelText: 'Low stock threshold (${_sellUnit == 'pc' ? 'pcs' : 'kg'})',
+                        ),
+                        validator: (value) {
+                          final threshold = double.tryParse(value?.trim() ?? '');
+                          return threshold == null || !threshold.isFinite || threshold < 0
+                              ? 'Enter a valid threshold.' : null;
                         },
                       ),
                       const SizedBox(height: 10),

@@ -61,13 +61,18 @@ class InventoryStockCard extends StatelessWidget {
                               spacing: 8,
                               children: [
                                 MoneyText(
-                                  lotUnitPrice(item.lots.first, item.product),
+                                  item.product.isPieceBased
+                                      ? lotPricePerKg(item.lots.first, item.product)
+                                      : lotUnitPrice(item.lots.first, item.product),
                                   animate: false,
-                                  suffix: '/$unit',
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w700,
-                                  ),
+                                  suffix: '/${item.product.isPieceBased ? 'kg' : unit}',
+                                  style: const TextStyle(fontWeight: FontWeight.w700),
                                 ),
+                                if (item.product.isPieceBased)
+                                  Text(
+                                    'est. price ${formatPeso(lotUnitPrice(item.lots.first, item.product))}',
+                                    style: const TextStyle(fontSize: 11, color: AppColors.textMuted),
+                                  ),
                                 if (item.lots.length > 1)
                                   Text(
                                     '${item.lots.length} lots',

@@ -36,13 +36,12 @@ class ProductStock {
 
   double get quantity =>
       lots.fold(0, (sum, lot) => sum + lot.remainingQuantity);
-  double get weight => lots.fold(
-    0,
-    (sum, lot) =>
-        sum +
-        lot.remainingQuantity *
-            (lot.avgKgPerPiece ?? product.avgKgPerPiece ?? 0),
-  );
+  double get weight => lots.fold(0, (sum, lot) {
+    if (lot.remainingPieceWeightsKg.isNotEmpty) {
+      return sum + lot.remainingPieceWeightsKg.fold<double>(0, (weight, piece) => weight + piece);
+    }
+    return sum + lot.remainingQuantity * (lot.avgKgPerPiece ?? product.avgKgPerPiece ?? 0);
+  });
   StockStatus get status => quantity <= 0
       ? StockStatus.out
       : quantity <= product.lowStockKg

@@ -22,6 +22,7 @@ class StockReceiptEntry {
     this.pricePerKgCentavos,
     this.costBasisPerKgCentavos,
     this.avgKgPerPiece,
+    this.pieceWeightsKg = const [],
   });
 
   final String productId;
@@ -33,6 +34,7 @@ class StockReceiptEntry {
   final int? pricePerKgCentavos;
   final int? costBasisPerKgCentavos;
   final double? avgKgPerPiece;
+  final List<double> pieceWeightsKg;
 }
 
 class InventoryService {
@@ -124,6 +126,10 @@ class InventoryService {
     required String id,
     required String name,
     String? contactInfo,
+    String? address,
+    String? notes,
+    String? photoUrl,
+    bool removePhoto = false,
   }) async {
     if (name.trim().isEmpty) {
       throw ArgumentError('A supplier name is required.');
@@ -137,6 +143,14 @@ class InventoryService {
         'contactInfo': contactInfo == null || contactInfo.trim().isEmpty
             ? FieldValue.delete()
             : contactInfo.trim(),
+        'address': address == null || address.trim().isEmpty
+            ? FieldValue.delete()
+            : address.trim(),
+        'notes': notes == null || notes.trim().isEmpty
+            ? FieldValue.delete()
+            : notes.trim(),
+        if (removePhoto) 'photoUrl': FieldValue.delete(),
+        if (!removePhoto && photoUrl != null) 'photoUrl': photoUrl,
         'updatedAt': FieldValue.serverTimestamp(),
         'updatedByUserId': _userId,
       });
@@ -176,6 +190,9 @@ class InventoryService {
   Future<String> createSupplier({
     required String name,
     String? contactInfo,
+    String? address,
+    String? notes,
+    String? photoUrl,
   }) async {
     if (name.trim().isEmpty) {
       throw ArgumentError('A supplier name is required.');
@@ -187,6 +204,9 @@ class InventoryService {
       'name': name.trim(),
       if (contactInfo != null && contactInfo.trim().isNotEmpty)
         'contactInfo': contactInfo.trim(),
+      if (address != null && address.trim().isNotEmpty) 'address': address.trim(),
+      if (notes != null && notes.trim().isNotEmpty) 'notes': notes.trim(),
+      if (photoUrl != null && photoUrl.trim().isNotEmpty) 'photoUrl': photoUrl.trim(),
       'isArchived': false,
       'createdAt': now,
       'updatedAt': now,
@@ -494,10 +514,8 @@ class InventoryService {
         costCentavos < 0 ||
         !threshold.isFinite ||
         threshold < 0 ||
-        (sellUnit != 'kg' &&
-            (avgKgPerPiece == null ||
-                !avgKgPerPiece.isFinite ||
-                avgKgPerPiece <= 0))) {
+        (avgKgPerPiece != null &&
+            (!avgKgPerPiece.isFinite || avgKgPerPiece <= 0))) {
       throw ArgumentError(
         'Provide a product name, selling unit, valid per-kilogram selling price, and valid cost.',
       );
@@ -546,12 +564,15 @@ class InventoryService {
     required String name,
     required int pricePerKgCentavos,
     required double lowStockKg,
+    String? sellUnit,
     double? avgKgPerPiece,
     String? photoUrl,
     String? photoPublicId,
     bool removePhoto = false,
   }) async {
+    final normalizedUnit = sellUnit == 'pcs' ? 'pc' : (sellUnit ?? 'kg');
     if (name.trim().isEmpty ||
+        !const {'kg', 'pc'}.contains(normalizedUnit) ||
         pricePerKgCentavos < 0 ||
         !lowStockKg.isFinite ||
         lowStockKg < 0 ||
@@ -559,6 +580,10 @@ class InventoryService {
             (!avgKgPerPiece.isFinite || avgKgPerPiece <= 0))) {
       throw ArgumentError('Enter a valid name, price, and stock threshold.');
     }
+    final productReference = _products.doc(productId);
+    final currentSnapshot = await productReference.get();
+    if (!currentSnapshot.exists) throw StateError('The product no longer exists.');
+    final currentData = currentSnapshot.data()!;
     final products = await _products.get();
     if (products.docs.any(
       (doc) =>
@@ -568,11 +593,73 @@ class InventoryService {
     )) {
       throw StateError('A product with this name already exists.');
     }
-    await _products.doc(productId).update({
+    final oldUnit = (currentData['sellUnit'] as String? ?? 'kg') == 'pcs'
+        ? 'pc'
+        : (currentData['sellUnit'] as String? ?? 'kg');
+    var thresholdToSave = lowStockKg;
+    if (oldUnit == 'pc' && normalizedUnit == 'kg') {
+      final lots = await _batches.where('productId', isEqualTo: productId).get();
+      final updates = <(DocumentReference<Map<String, dynamic>>, Map<String, dynamic>)>[];
+      var totalPieces = 0.0;
+      var totalKilograms = 0.0;
+      for (final lot in lots.docs) {
+        final data = lot.data();
+        final quantity = (data['quantity'] as num?)?.toDouble() ?? 0;
+        final remaining = (data['remainingQuantity'] as num?)?.toDouble() ?? quantity;
+        final rawWeights = data['pieceWeightsKg'];
+        final pieceWeights = rawWeights is List
+            ? rawWeights.whereType<num>().map((value) => value.toDouble()).toList()
+            : <double>[];
+        final recordedAverage = (data['avgKgPerPiece'] as num?)?.toDouble()
+            ?? (currentData['avgKgPerPiece'] as num?)?.toDouble();
+        final totalWeight = quantity <= 0
+            ? 0.0
+            : pieceWeights.length == quantity.toInt()
+                ? pieceWeights.fold<double>(0, (sum, value) => sum + value)
+                : quantity * (recordedAverage ?? 0);
+        if (quantity > 0 && (!totalWeight.isFinite || totalWeight <= 0)) {
+          throw StateError(
+            'Cannot switch to kg because a stock batch for this product has no recorded piece weights.',
+          );
+        }
+        totalPieces += quantity;
+        totalKilograms += totalWeight;
+        final average = quantity > 0 ? totalWeight / quantity : 0.0;
+        final costCentavos = (data['costCentavos'] as num?)?.toInt() ?? 0;
+        final existingCostBasis = (data['costBasisPerKgCentavos'] as num?)?.toInt();
+        updates.add((lot.reference, {
+          'unit': 'kg',
+          'quantity': totalWeight,
+          'remainingQuantity': remaining * average,
+          if (existingCostBasis == null && totalWeight > 0)
+            'costBasisPerKgCentavos': (costCentavos / totalWeight).round(),
+          'avgKgPerPiece': FieldValue.delete(),
+          'pieceWeightsKg': FieldValue.delete(),
+          'remainingPieceWeightsKg': FieldValue.delete(),
+        }));
+      }
+      final oldThreshold = (currentData['lowStockKg'] as num?)?.toDouble();
+      if (oldThreshold != null && lowStockKg == oldThreshold) {
+        final averageKgPerPiece = totalPieces > 0
+            ? totalKilograms / totalPieces
+            : (currentData['avgKgPerPiece'] as num?)?.toDouble() ?? 0;
+        if (averageKgPerPiece > 0) thresholdToSave = lowStockKg * averageKgPerPiece;
+      }
+      for (var start = 0; start < updates.length; start += 400) {
+        final batch = _firestore.batch();
+        for (final update in updates.skip(start).take(400)) {
+          batch.update(update.$1, update.$2);
+        }
+        await batch.commit();
+      }
+    }
+
+    await productReference.update({
       'name': name.trim(),
       'pricePerKgCentavos': pricePerKgCentavos,
-      'lowStockKg': lowStockKg,
-      'avgKgPerPiece': ?avgKgPerPiece,
+      'lowStockKg': thresholdToSave,
+      'sellUnit': normalizedUnit,
+      'avgKgPerPiece': normalizedUnit == 'pc' ? avgKgPerPiece : FieldValue.delete(),
       if (removePhoto) ...{
         'photoUrl': FieldValue.delete(),
         'photoPublicId': FieldValue.delete(),
@@ -936,7 +1023,10 @@ class InventoryService {
                   (entry.quantity % 1 != 0 ||
                       entry.avgKgPerPiece == null ||
                       !entry.avgKgPerPiece!.isFinite ||
-                      entry.avgKgPerPiece! <= 0)),
+                      entry.avgKgPerPiece! <= 0 ||
+                      (entry.pieceWeightsKg.isNotEmpty &&
+                          (entry.pieceWeightsKg.length != entry.quantity.toInt() ||
+                              entry.pieceWeightsKg.any((weight) => !weight.isFinite || weight <= 0))))),
         )) {
       throw ArgumentError('Received quantities and costs must be valid.');
     }
@@ -1001,6 +1091,9 @@ class InventoryService {
           'costCentavos': entry.costCentavos,
           'unit': entry.unit.trim(),
           if (entry.avgKgPerPiece != null) 'avgKgPerPiece': entry.avgKgPerPiece,
+          if (entry.pieceWeightsKg.isNotEmpty) 'pieceWeightsKg': entry.pieceWeightsKg,
+          if (entry.pieceWeightsKg.isNotEmpty)
+            'remainingPieceWeightsKg': entry.pieceWeightsKg,
           'supplierId': ?entry.supplierId,
           if (entry.deliveryDate != null)
             'deliveryDate': Timestamp.fromDate(entry.deliveryDate!),

@@ -19,6 +19,8 @@ class _AddSupplierDialogState extends State<AddSupplierDialog> {
   final _formKey = GlobalKey<FormState>();
   final _nameController = TextEditingController();
   final _contactController = TextEditingController();
+  final _addressController = TextEditingController();
+  final _notesController = TextEditingController();
   String? _errorMessage;
   bool _saving = false;
 
@@ -26,6 +28,8 @@ class _AddSupplierDialogState extends State<AddSupplierDialog> {
   void dispose() {
     _nameController.dispose();
     _contactController.dispose();
+    _addressController.dispose();
+    _notesController.dispose();
     super.dispose();
   }
 
@@ -39,6 +43,8 @@ class _AddSupplierDialogState extends State<AddSupplierDialog> {
       final supplierId = await context.read<InventoryService>().createSupplier(
         name: _nameController.text.trim(),
         contactInfo: _contactController.text.trim(),
+        address: _addressController.text.trim(),
+        notes: _notesController.text.trim(),
       );
       if (mounted) Navigator.of(context).pop(supplierId);
     } on FirebaseException catch (error) {
@@ -97,8 +103,22 @@ class _AddSupplierDialogState extends State<AddSupplierDialog> {
                 enabled: !_saving,
                 keyboardType: TextInputType.text,
                 decoration: const InputDecoration(
-                  labelText: 'Contact Info (optional)',
+                  labelText: 'Mobile number (optional)',
                 ),
+              ),
+              const SizedBox(height: 10),
+              TextFormField(
+                controller: _addressController,
+                enabled: !_saving,
+                decoration: const InputDecoration(labelText: 'Address (optional)'),
+              ),
+              const SizedBox(height: 10),
+              TextFormField(
+                controller: _notesController,
+                enabled: !_saving,
+                minLines: 2,
+                maxLines: 3,
+                decoration: const InputDecoration(labelText: 'Notes (optional)'),
               ),
             ],
           ),

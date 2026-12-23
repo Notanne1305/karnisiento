@@ -13,6 +13,20 @@ class DashboardService {
   final FirestorePaths paths;
   final DateTime Function() _now;
 
+  Stream<void> watchTransactionChanges() => paths
+      .transactions()
+      .orderBy('date', descending: true)
+      .limit(50)
+      .snapshots()
+      .map<void>((_) {});
+
+  Stream<void> watchPaymentChanges() => paths
+      .payments()
+      .orderBy('date', descending: true)
+      .limit(50)
+      .snapshots()
+      .map<void>((_) {});
+
   /// Fetches and aggregates all dashboard blocks using date-range and filtered queries.
   Future<DashboardData> fetchDashboard() async {
     final now = _now();

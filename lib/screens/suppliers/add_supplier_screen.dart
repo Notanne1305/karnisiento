@@ -1,6 +1,11 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:karnisiento/services/cloudinary_service.dart';
 import 'package:karnisiento/models/supplier.dart';
 import 'package:karnisiento/services/inventory_service.dart';
+import 'package:karnisiento/widgets/customer_photo.dart';
 import 'package:karnisiento/widgets/app_bar.dart';
 import 'package:karnisiento/widgets/ui_widgets.dart';
 import 'package:provider/provider.dart';
@@ -19,6 +24,11 @@ class _AddSupplierScreenState extends State<AddSupplierScreen> {
   late final _contact = TextEditingController(
     text: widget.supplier?.contactInfo,
   );
+  late final _address = TextEditingController(text: widget.supplier?.address);
+  late final _notes = TextEditingController(text: widget.supplier?.notes);
+  XFile? _photo;
+  Uint8List? _photoBytes;
+  bool _removePhoto = false;
   bool _saving = false;
   String? _error;
 
@@ -26,6 +36,8 @@ class _AddSupplierScreenState extends State<AddSupplierScreen> {
   void dispose() {
     _name.dispose();
     _contact.dispose();
+    _address.dispose();
+    _notes.dispose();
     super.dispose();
   }
 
@@ -37,17 +49,29 @@ class _AddSupplierScreenState extends State<AddSupplierScreen> {
     });
     try {
       final service = context.read<InventoryService>();
+      String? photoUrl;
+      if (_photo != null) {
+        photoUrl = (await CloudinaryService().uploadCustomerPhoto(_photo!)).url;
+      }
+      if (!mounted) return;
       final supplier = widget.supplier;
       if (supplier == null) {
         await service.createSupplier(
           name: _name.text,
           contactInfo: _contact.text,
+          address: _address.text,
+          notes: _notes.text,
+          photoUrl: photoUrl,
         );
       } else {
         await service.updateSupplier(
           id: supplier.id,
           name: _name.text,
           contactInfo: _contact.text,
+          address: _address.text,
+          notes: _notes.text,
+          photoUrl: photoUrl,
+          removePhoto: _removePhoto,
         );
       }
       if (mounted) Navigator.pop(context, true);
@@ -57,6 +81,18 @@ class _AddSupplierScreenState extends State<AddSupplierScreen> {
       }
     } finally {
       if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _choosePhoto() async {
+    try {
+      final photo = await pickCustomerPhoto(context);
+      if (photo == null) return;
+      final bytes = await photo.readAsBytes();
+      if (!mounted) return;
+      setState(() { _photo = photo; _photoBytes = bytes; _removePhoto = false; });
+    } catch (_) {
+      if (mounted) setState(() => _error = 'Could not open the photo.');
     }
   }
 
@@ -75,6 +111,37 @@ class _AddSupplierScreenState extends State<AddSupplierScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  Center(
+                    child: Column(
+                      children: [
+                        CircleAvatar(
+                          radius: 40,
+                          backgroundImage: _photoBytes != null
+                              ? MemoryImage(_photoBytes!)
+                              : (!_removePhoto && widget.supplier?.photoUrl?.isNotEmpty == true
+                                  ? NetworkImage(widget.supplier!.photoUrl!)
+                                  : null),
+                          child: _photoBytes == null &&
+                                  (_removePhoto || widget.supplier?.photoUrl?.isNotEmpty != true)
+                              ? const Icon(Icons.store_outlined, size: 34)
+                              : null,
+                        ),
+                        TextButton.icon(
+                          onPressed: _saving ? null : _choosePhoto,
+                          icon: const Icon(Icons.add_a_photo_outlined),
+                          label: Text(widget.supplier?.photoUrl == null && _photo == null
+                              ? 'Add photo (optional)' : 'Change photo'),
+                        ),
+                        if (_photo != null || widget.supplier?.photoUrl?.isNotEmpty == true)
+                          TextButton(
+                            onPressed: _saving ? null : () => setState(() {
+                              _photo = null; _photoBytes = null; _removePhoto = true;
+                            }),
+                            child: const Text('Remove photo'),
+                          ),
+                      ],
+                    ),
+                  ),
                   TextFormField(
                     controller: _name,
                     enabled: !_saving,
@@ -92,9 +159,24 @@ class _AddSupplierScreenState extends State<AddSupplierScreen> {
                     enabled: !_saving,
                     maxLines: 3,
                     decoration: const InputDecoration(
-                      labelText: 'Contact information (optional)',
-                      hintText: 'Contact person, phone or address',
+                      labelText: 'Mobile number (optional)',
                     ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: _address,
+                    enabled: !_saving,
+                    textCapitalization: TextCapitalization.sentences,
+                    decoration: const InputDecoration(labelText: 'Address (optional)'),
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: _notes,
+                    enabled: !_saving,
+                    minLines: 2,
+                    maxLines: 4,
+                    textCapitalization: TextCapitalization.sentences,
+                    decoration: const InputDecoration(labelText: 'Notes (optional)'),
                   ),
                   if (_error != null) ...[
                     const SizedBox(height: 12),

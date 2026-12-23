@@ -22,6 +22,8 @@ class InventoryBatch {
     this.pricePerKgCentavos,
     this.costBasisPerKgCentavos,
     this.avgKgPerPiece,
+    this.pieceWeightsKg = const [],
+    this.remainingPieceWeightsKg = const [],
     this.priceHistory = const [],
   });
 
@@ -45,6 +47,9 @@ class InventoryBatch {
   final int? pricePerKgCentavos;
   final int? costBasisPerKgCentavos;
   final double? avgKgPerPiece;
+  final List<double> pieceWeightsKg;
+  final List<double> remainingPieceWeightsKg;
+
   final List<Map<String, dynamic>> priceHistory;
 
   int? get costPerKgCentavos {
@@ -90,6 +95,8 @@ class InventoryBatch {
     pricePerKgCentavos: (map['pricePerKgCentavos'] as num?)?.toInt(),
     costBasisPerKgCentavos: (map['costBasisPerKgCentavos'] as num?)?.toInt(),
     avgKgPerPiece: (map['avgKgPerPiece'] as num?)?.toDouble(),
+    pieceWeightsKg: _weights(map['pieceWeightsKg']),
+    remainingPieceWeightsKg: _weights(map['remainingPieceWeightsKg']),
     priceHistory: map['priceHistory'] is List
         ? (map['priceHistory'] as List)
               .whereType<Map>()
@@ -119,6 +126,9 @@ class InventoryBatch {
     if (costBasisPerKgCentavos != null)
       'costBasisPerKgCentavos': costBasisPerKgCentavos,
     if (avgKgPerPiece != null) 'avgKgPerPiece': avgKgPerPiece,
+    if (pieceWeightsKg.isNotEmpty) 'pieceWeightsKg': pieceWeightsKg,
+    if (remainingPieceWeightsKg.isNotEmpty)
+      'remainingPieceWeightsKg': remainingPieceWeightsKg,
     if (priceHistory.isNotEmpty) 'priceHistory': priceHistory,
   };
 
@@ -134,4 +144,8 @@ class InventoryBatch {
     }
     return null;
   }
+
+  static List<double> _weights(Object? value) => value is List
+      ? value.whereType<num>().map((item) => item.toDouble()).toList()
+      : const [];
 }

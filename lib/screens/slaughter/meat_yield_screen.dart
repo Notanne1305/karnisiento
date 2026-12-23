@@ -19,6 +19,7 @@ class MeatYieldScreen extends StatefulWidget {
 
 class _MeatYieldScreenState extends State<MeatYieldScreen> {
   final Map<String, TextEditingController> _yieldControllers = {};
+  final Map<String, TextEditingController> _pieceControllers = {};
   final Map<String, GlobalKey> _yieldKeys = {};
   final Map<String, String> _yieldErrors = {};
   late final Stream<List<Product>> _productsStream;
@@ -54,6 +55,7 @@ class _MeatYieldScreenState extends State<MeatYieldScreen> {
     for (final controller in _yieldControllers.values) {
       controller.dispose();
     }
+    for (final controller in _pieceControllers.values) { controller.dispose(); }
     super.dispose();
   }
 
@@ -64,6 +66,14 @@ class _MeatYieldScreenState extends State<MeatYieldScreen> {
     product.id,
     () => TextEditingController(text: draft.yieldInputs[product.id] ?? ''),
   );
+
+  TextEditingController _pieceController(LivePigDraftProvider draft, Product product, int index) {
+    final key = '${product.id}:$index';
+    return _pieceControllers.putIfAbsent(key, () => TextEditingController(
+      text: (draft.pieceWeightInputs[product.id] ?? const <String>[]).length > index
+          ? draft.pieceWeightInputs[product.id]![index] : '',
+    ));
+  }
 
   void _toggleDefaultPart(
     Product product,
@@ -116,6 +126,15 @@ class _MeatYieldScreenState extends State<MeatYieldScreen> {
       if (quantity == null || !quantity.isFinite || quantity < 0) {
         _yieldErrors[product.id] = 'Enter a valid yield.';
       } else {
+        if (product.isPieceBased && quantity > 0) {
+          final weights = draft.pieceWeightInputs[product.id] ?? const <String>[];
+          if (weights.length != quantity || weights.any((value) {
+            final weight = double.tryParse(value.trim());
+            return weight == null || !weight.isFinite || weight <= 0;
+          })) {
+            _yieldErrors[product.id] = 'Enter a valid weight for every piece.';
+          }
+        }
         totalYield += quantity;
       }
     }
@@ -229,14 +248,14 @@ class _MeatYieldScreenState extends State<MeatYieldScreen> {
               _loadedProducts = selectedProducts;
               final totalYield = products.fold<double>(
                 0,
-                (total, product) =>
-                    total +
-                    (draft.yieldInputs.containsKey(product.id)
-                        ? (double.tryParse(
-                                draft.yieldInputs[product.id]?.trim() ?? '',
-                              ) ??
-                              0)
-                        : 0),
+                (total, product) {
+                  if (!draft.yieldInputs.containsKey(product.id)) return total;
+                  if (product.isPieceBased) {
+                    return total + (draft.pieceWeightInputs[product.id] ?? const <String>[])
+                        .fold<double>(0, (sum, value) => sum + (double.tryParse(value.trim()) ?? 0));
+                  }
+                  return total + (double.tryParse(draft.yieldInputs[product.id]?.trim() ?? '') ?? 0);
+                },
               );
               return SingleChildScrollView(
                 keyboardDismissBehavior:
@@ -257,7 +276,7 @@ class _MeatYieldScreenState extends State<MeatYieldScreen> {
                             label: const Text('Add part'),
                           ),
                           const SizedBox(height: 12),
-                          Row(
+                              Row(
                             children: [
                               const Expanded(
                                 child: Text(
@@ -312,7 +331,10 @@ class _MeatYieldScreenState extends State<MeatYieldScreen> {
                         key: _yieldKeys.putIfAbsent(product.id, GlobalKey.new),
                         padding: const EdgeInsets.only(bottom: 8),
                         child: SectionCard(
-                          child: Row(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
                             children: [
                               ProductPhoto(
                                 photoUrl: product.photoUrl,
@@ -362,6 +384,25 @@ class _MeatYieldScreenState extends State<MeatYieldScreen> {
                                 onPressed: () => _deletePart(draft, product),
                                 icon: const Icon(Icons.delete_outline),
                               ),
+                            ],
+                              ),
+                              if (product.isPieceBased) ...[
+                                const SizedBox(height: 12),
+                                for (var index = 0;
+                                    index < (int.tryParse(draft.yieldInputs[product.id]?.trim() ?? '') ?? 0);
+                                    index++)
+                                  Padding(
+                                    padding: const EdgeInsets.only(bottom: 8),
+                                    child: AppTextField(
+                                      label: '${product.name} ${index + 1} weight (kg)',
+                                      controller: _pieceController(draft, product, index),
+                                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                      inputFormatters: [DecimalTextInputFormatter()],
+                                      errorText: _yieldErrors[product.id],
+                                      onChanged: (value) => draft.setPieceWeight(product.id, index, value),
+                                    ),
+                                  ),
+                              ],
                             ],
                           ),
                         ),

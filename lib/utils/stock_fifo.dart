@@ -35,26 +35,20 @@ int compareFifoLots({
   required String bCode,
   required String bId,
 }) {
-  final aDay = fifoReceivedDay(
-    deliveryDate: aDeliveryDate,
-    createdAt: aCreatedAt,
-  );
-  final bDay = fifoReceivedDay(
-    deliveryDate: bDeliveryDate,
-    createdAt: bCreatedAt,
-  );
-  final dayOrder = aDay.compareTo(bDay);
-  if (dayOrder != 0) return dayOrder;
+  // FIFO follows the actual stock-in timestamp. Delivery dates can be entered
+  // later or refer to an earlier supplier date, so they must not override when
+  // the batch was recorded in inventory.
+  final epoch = DateTime.fromMillisecondsSinceEpoch(0);
+  final aStockedAt = aCreatedAt ?? aDeliveryDate ?? epoch;
+  final bStockedAt = bCreatedAt ?? bDeliveryDate ?? epoch;
+  final stockedOrder = aStockedAt.compareTo(bStockedAt);
+  if (stockedOrder != 0) return stockedOrder;
 
   final aPrefix = _batchPrefix(aCode);
   if (aPrefix.isNotEmpty && aPrefix == _batchPrefix(bCode)) {
     final codeOrder = aCode.compareTo(bCode);
     if (codeOrder != 0) return codeOrder;
   }
-
-  final epoch = DateTime.fromMillisecondsSinceEpoch(0);
-  final createdOrder = (aCreatedAt ?? epoch).compareTo(bCreatedAt ?? epoch);
-  if (createdOrder != 0) return createdOrder;
 
   final codeOrder = aCode.compareTo(bCode);
   if (codeOrder != 0) return codeOrder;

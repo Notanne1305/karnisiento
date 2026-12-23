@@ -8,6 +8,8 @@ class TransactionItem {
     required this.pricePerKgCentavos,
     this.lotId,
     this.costBasisPerKgCentavos,
+    this.pieceIndexes = const [],
+    this.pieceWeightsKg = const [],
   });
 
   final String productId;
@@ -18,6 +20,8 @@ class TransactionItem {
   final int pricePerKgCentavos;
   final String? lotId;
   final int? costBasisPerKgCentavos;
+  final List<int> pieceIndexes;
+  final List<double> pieceWeightsKg;
 
   factory TransactionItem.fromMap(Map<String, dynamic> data) => TransactionItem(
     productId: data['productId'] as String? ?? '',
@@ -31,6 +35,12 @@ class TransactionItem {
     pricePerKgCentavos: (data['pricePerKgCentavos'] as num?)?.toInt() ?? 0,
     lotId: data['lotId'] as String?,
     costBasisPerKgCentavos: (data['costBasisPerKgCentavos'] as num?)?.toInt(),
+    pieceIndexes: data['pieceIndexes'] is List
+        ? (data['pieceIndexes'] as List).whereType<num>().map((value) => value.toInt()).toList()
+        : const [],
+    pieceWeightsKg: data['pieceWeightsKg'] is List
+        ? (data['pieceWeightsKg'] as List).whereType<num>().map((value) => value.toDouble()).toList()
+        : const [],
   );
 
   int get lineTotalCentavos => (estimatedWeightKg * pricePerKgCentavos).round();
@@ -44,6 +54,8 @@ class TransactionItem {
     pricePerKgCentavos: pricePerKgCentavos,
     lotId: lotId,
     costBasisPerKgCentavos: costBasisPerKgCentavos,
+    pieceIndexes: pieceIndexes,
+    pieceWeightsKg: pieceWeightsKg,
   );
 
   Map<String, dynamic> toMap({required String transactionId}) => {
@@ -58,6 +70,8 @@ class TransactionItem {
     if (lotId != null) 'lotId': lotId,
     if (costBasisPerKgCentavos != null)
       'costBasisPerKgCentavos': costBasisPerKgCentavos,
+    if (pieceIndexes.isNotEmpty) 'pieceIndexes': pieceIndexes,
+    if (pieceWeightsKg.isNotEmpty) 'pieceWeightsKg': pieceWeightsKg,
   };
 }
 

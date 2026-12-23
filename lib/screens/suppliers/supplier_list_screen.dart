@@ -4,6 +4,7 @@ import 'package:karnisiento/services/inventory_service.dart';
 import 'package:karnisiento/utils/app_routes.dart';
 import 'package:karnisiento/widgets/app_bar.dart';
 import 'package:karnisiento/widgets/ui_widgets.dart';
+import 'package:karnisiento/widgets/supplier_photo.dart';
 import 'package:provider/provider.dart';
 
 class SupplierListScreen extends StatefulWidget {
@@ -108,7 +109,7 @@ class _SupplierListScreenState extends State<SupplierListScreen> {
                               ),
                               child: Row(
                                 children: [
-                                  const Icon(Icons.store_outlined, size: 36),
+                                  SupplierPhoto(photoUrl: supplier.photoUrl, size: 44),
                                   const SizedBox(width: 12),
                                   Expanded(
                                     child: Column(

@@ -14,9 +14,10 @@ import 'package:karnisiento/widgets/ui_widgets.dart';
 import 'package:provider/provider.dart';
 
 class LivePigScreen extends StatefulWidget {
-  const LivePigScreen({super.key, this.initialRegistration});
+  const LivePigScreen({super.key, this.initialRegistration, this.initialSupplierId});
 
   final LivePigRegistration? initialRegistration;
+  final String? initialSupplierId;
 
   @override
   State<LivePigScreen> createState() => _LivePigScreenState();
@@ -76,6 +77,9 @@ class _LivePigScreenState extends State<LivePigScreen> {
 
   void _startNewRegistration() {
     final draft = context.read<LivePigDraftProvider>()..startNew();
+    if (widget.initialSupplierId != null) {
+      draft.setSupplier(widget.initialSupplierId);
+    }
     _syncControllers(draft);
     setState(() {
       _editing = true;

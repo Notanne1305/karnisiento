@@ -27,7 +27,7 @@ class _ButcheredMeatScreenState extends State<ButcheredMeatScreen> {
 
   final _quantityControllers = <String, TextEditingController>{};
   final _costControllers = <String, TextEditingController>{};
-  final _avgKgPerPieceControllers = <String, TextEditingController>{};
+  final _pieceWeightControllers = <String, List<TextEditingController>>{};
   final _selectedProductIds = <String>{};
   DateTime _deliveryDate = DateUtils.dateOnly(DateTime.now());
   String? _supplierId;
@@ -61,7 +61,7 @@ class _ButcheredMeatScreenState extends State<ButcheredMeatScreen> {
       ..._quantityControllers.values,
       ..._costControllers.values,
       ..._priceControllers.values,
-      ..._avgKgPerPieceControllers.values,
+      ..._pieceWeightControllers.values.expand((controllers) => controllers),
     ]) {
       controller.dispose();
     }
@@ -74,14 +74,6 @@ class _ButcheredMeatScreenState extends State<ButcheredMeatScreen> {
   TextEditingController _costController(Product product) =>
       _costControllers.putIfAbsent(product.id, TextEditingController.new);
 
-  TextEditingController _avgKgPerPieceController(Product product) =>
-      _avgKgPerPieceControllers.putIfAbsent(
-        product.id,
-        () => TextEditingController(
-          text: product.avgKgPerPiece?.toString() ?? '',
-        ),
-      );
-
   TextEditingController _priceController(Product product) =>
       _priceControllers.putIfAbsent(
         product.id,
@@ -92,11 +84,26 @@ class _ButcheredMeatScreenState extends State<ButcheredMeatScreen> {
         ),
       );
 
+  List<TextEditingController> _pieceWeights(Product product) {
+    final count = (double.tryParse(_quantityController(product).text) ?? 0).toInt();
+    final controllers = _pieceWeightControllers.putIfAbsent(product.id, () => []);
+    while (controllers.length < count) {
+      controllers.add(TextEditingController());
+    }
+    while (controllers.length > count) {
+      controllers.removeLast().dispose();
+    }
+    return controllers;
+  }
+
+  List<double> _pieceWeightValues(Product product) => _pieceWeights(product)
+      .map((controller) => double.tryParse(controller.text.trim()) ?? 0)
+      .toList();
+
   double _weightKg(Product product) {
     final quantity = double.tryParse(_quantityController(product).text) ?? 0;
     return product.isPieceBased
-        ? quantity *
-              (double.tryParse(_avgKgPerPieceController(product).text) ?? 0)
+        ? _pieceWeightValues(product).fold<double>(0, (sum, value) => sum + value)
         : quantity;
   }
 
@@ -107,9 +114,8 @@ class _ButcheredMeatScreenState extends State<ButcheredMeatScreen> {
     total,
     product,
   ) {
-    final quantity = double.tryParse(_quantityController(product).text) ?? 0;
     final cost = double.tryParse(_costController(product).text) ?? 0;
-    return total + (quantity * cost * 100).round();
+    return total + (_weightKg(product) * cost * 100).round();
   });
 
   int _expectedSales(List<Product> products) =>
@@ -149,8 +155,10 @@ class _ButcheredMeatScreenState extends State<ButcheredMeatScreen> {
         _quantityController(product).text.trim(),
       );
       final cost = double.tryParse(_costController(product).text.trim());
-      final avgKgPerPiece = product.isPieceBased
-          ? double.tryParse(_avgKgPerPieceController(product).text.trim())
+      final pieceWeights = product.isPieceBased ? _pieceWeightValues(product) : <double>[];
+      final totalPieceWeight = pieceWeights.fold<double>(0, (sum, value) => sum + value);
+      final avgKgPerPiece = product.isPieceBased && quantity != null && quantity > 0
+          ? totalPieceWeight / quantity
           : null;
       if (quantity == null ||
           !quantity.isFinite ||
@@ -159,9 +167,7 @@ class _ButcheredMeatScreenState extends State<ButcheredMeatScreen> {
           !cost.isFinite ||
           cost < 0 ||
           (product.isPieceBased &&
-              (avgKgPerPiece == null ||
-                  !avgKgPerPiece.isFinite ||
-                  avgKgPerPiece <= 0))) {
+              (pieceWeights.length != quantity || pieceWeights.any((weight) => !weight.isFinite || weight <= 0)))) {
         _showMessage('Enter valid quantity and cost for ${product.name}.');
         return;
       }
@@ -169,15 +175,14 @@ class _ButcheredMeatScreenState extends State<ButcheredMeatScreen> {
         StockReceiptEntry(
           productId: product.id,
           quantity: quantity,
-          costCentavos: (cost * 100).round(),
+          costCentavos: (cost * _weightKg(product) * 100).round(),
           unit: product.sellUnit,
           avgKgPerPiece: avgKgPerPiece,
+          pieceWeightsKg: pieceWeights,
           supplierId: supplier.id,
           deliveryDate: _deliveryDate,
           pricePerKgCentavos: _priceCentavos(product),
-          costBasisPerKgCentavos: product.isPieceBased
-              ? (cost * 100 / avgKgPerPiece!).round()
-              : (cost * 100).round(),
+          costBasisPerKgCentavos: (cost * 100).round(),
         ),
       );
     }
@@ -767,14 +772,13 @@ class _ButcheredMeatScreenState extends State<ButcheredMeatScreen> {
                                                   else
                                                     DecimalTextInputFormatter(),
                                                 ],
+                                                onChanged: product.isPieceBased ? (_) => setState(() {}) : null,
                                               ),
                                             ),
                                             const SizedBox(width: 10),
                                             Expanded(
                                               child: AppTextField(
-                                                label: product.isPieceBased
-                                                    ? 'Cost per piece'
-                                                    : 'Cost per kg',
+                                                label: 'Cost per kg',
                                                 controller: _costController(
                                                   product,
                                                 ),
@@ -792,22 +796,17 @@ class _ButcheredMeatScreenState extends State<ButcheredMeatScreen> {
                                         ),
                                         if (product.isPieceBased) ...[
                                           const SizedBox(height: 10),
-                                          AppTextField(
-                                            label:
-                                                'Average weight per piece (kg)',
-                                            controller:
-                                                _avgKgPerPieceController(
-                                                  product,
-                                                ),
-                                            hint: 'e.g. 4.0',
-                                            keyboardType:
-                                                const TextInputType.numberWithOptions(
-                                                  decimal: true,
-                                                ),
-                                            inputFormatters: [
-                                              DecimalTextInputFormatter(),
-                                            ],
-                                          ),
+                                          ..._pieceWeights(product).asMap().entries.map((entry) => Padding(
+                                            padding: const EdgeInsets.only(bottom: 8),
+                                            child: AppTextField(
+                                              label: 'Piece ${entry.key + 1} weight (kg)',
+                                              controller: entry.value,
+                                              hint: 'e.g. 3.0',
+                                              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                              inputFormatters: [DecimalTextInputFormatter()],
+                                              onChanged: (_) => setState(() {}),
+                                            ),
+                                          )),
                                         ],
                                       ],
                                     ),
@@ -916,14 +915,9 @@ class _ButcheredMeatScreenState extends State<ButcheredMeatScreen> {
                                                   _costController(product).text
                                                       .trim(),
                                                 );
-                                                final average =
-                                                    product.isPieceBased
-                                                    ? double.tryParse(
-                                                        _avgKgPerPieceController(
-                                                          product,
-                                                        ).text.trim(),
-                                                      )
-                                                    : null;
+                                                final pieceWeights = product.isPieceBased
+                                                    ? _pieceWeightValues(product)
+                                                    : const <double>[];
                                                 if (quantity == null ||
                                                     !quantity.isFinite ||
                                                     quantity <= 0 ||
@@ -931,9 +925,8 @@ class _ButcheredMeatScreenState extends State<ButcheredMeatScreen> {
                                                     !cost.isFinite ||
                                                     cost < 0 ||
                                                     (product.isPieceBased &&
-                                                        (average == null ||
-                                                            !average.isFinite ||
-                                                            average <= 0))) {
+                                                        (pieceWeights.length != quantity ||
+                                                            pieceWeights.any((weight) => !weight.isFinite || weight <= 0)))) {
                                                   _showMessage(
                                                     'Enter valid quantity and cost for ${product.name}.',
                                                   );
